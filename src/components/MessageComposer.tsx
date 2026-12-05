@@ -2,6 +2,7 @@ import { ComponentRef, useCallback, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -9,8 +10,9 @@ import {
   TextInputKeyPressEvent,
   View,
 } from 'react-native';
-import type { SurfaceTargetSelection } from '../hooks/useChatMessages';
-import { MAX_MESSAGE_LENGTH } from '../services/chatMessageApi';
+import type { ComposerInputMode, SurfaceTargetSelection } from '../services/composerRouting';
+import { resolveComposerPresentation } from '../services/composerRouting';
+import { LlmProviderInfo, MAX_MESSAGE_LENGTH } from '../services/chatMessageApi';
 import { ChatSessionStatus } from '../services/chatSessionApi';
 import { color, font, hit, radius, space } from '../theme/tokens';
 import {
@@ -26,6 +28,11 @@ interface MessageComposerProps {
   onSend: () => void | Promise<unknown>;
   sending: boolean;
   sessionStatus: ChatSessionStatus;
+  composerMode: ComposerInputMode;
+  onChangeComposerMode: (mode: ComposerInputMode) => void;
+  llmProviders?: LlmProviderInfo[];
+  selectedLlmId?: string | null;
+  onSelectLlmId?: (id: string) => void;
   surfaceTarget?: SurfaceTargetSelection | null;
   onClearSurfaceTarget?: () => void;
 }
@@ -36,6 +43,11 @@ export function MessageComposer({
   onSend,
   sending,
   sessionStatus,
+  composerMode,
+  onChangeComposerMode,
+  llmProviders = [],
+  selectedLlmId,
+  onSelectLlmId,
   surfaceTarget,
   onClearSurfaceTarget,
 }: MessageComposerProps) {
@@ -43,38 +55,34 @@ export function MessageComposer({
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const submitLockRef = useRef(false);
 
-  const isClosed = sessionStatus === 'CLOSED';
-  const trimmedLength = value.trim().length;
-  const overLimit = value.length > MAX_MESSAGE_LENGTH;
-  const disabled = isClosed || sending || trimmedLength === 0 || overLimit;
-  const isEditMode = surfaceTarget?.mode === 'edit';
-  const isStateMode = surfaceTarget?.mode === 'state';
-  const showQuickUiChip = !isClosed && !surfaceTarget && trimmedLength === 0;
-  const showCounter = value.length >= 1500;
-
-  const placeholder = isEditMode
-    ? `Mô tả chỉnh sửa giao diện${surfaceTarget?.targetId ? ` (#${surfaceTarget.targetId})` : ''}...`
-    : isStateMode
-      ? 'Nhập thay đổi state (chỉ gửi state, không gửi cây UI)...'
-      : 'Nhắn tin hoặc gõ /ui để tạo giao diện...';
-
-  const sendLabel = sending
-    ? 'Đang gửi...'
-    : isEditMode
-      ? 'Sửa UI'
-      : isStateMode
-        ? 'Lưu State'
-        : 'Gửi';
+  const presentation = resolveComposerPresentation({
+    value,
+    composerMode,
+    surfaceTarget: surfaceTarget ?? null,
+    sending,
+    sessionStatus,
+    maxLength: MAX_MESSAGE_LENGTH,
+  });
+  const {
+    isClosed,
+    isEditMode,
+    toggleDisabled,
+    sendDisabled,
+    overLimit,
+    showCounter,
+    placeholder,
+    sendLabel,
+  } = presentation;
 
   const handleSubmit = useCallback(() => {
-    if (disabled || submitLockRef.current) {
+    if (sendDisabled || submitLockRef.current) {
       return;
     }
     submitLockRef.current = true;
     void Promise.resolve(onSend()).finally(() => {
       submitLockRef.current = false;
     });
-  }, [disabled, onSend]);
+  }, [sendDisabled, onSend]);
 
   const handleContentSizeChange = useCallback(
     (e: TextInputContentSizeChangeEvent) => {
@@ -102,10 +110,19 @@ export function MessageComposer({
     [handleSubmit]
   );
 
-  const handleQuickUi = useCallback(() => {
-    onChangeText('/ui ');
-    inputRef.current?.focus();
-  }, [onChangeText]);
+  const handleSelectMode = useCallback(
+    (nextMode: ComposerInputMode) => {
+      if (toggleDisabled) {
+        return;
+      }
+      onChangeComposerMode(nextMode);
+      inputRef.current?.focus();
+    },
+    [onChangeComposerMode, toggleDisabled]
+  );
+
+  const uiActive = !surfaceTarget && composerMode === 'ui';
+  const textActive = !surfaceTarget && composerMode === 'text';
 
   return (
     <View style={styles.container}>
@@ -116,7 +133,7 @@ export function MessageComposer({
             numberOfLines={1}
           >
             {isEditMode
-              ? `Đang sửa UI (/edit)${surfaceTarget.targetId ? ` · #${surfaceTarget.targetId}` : ''}`
+              ? `Đang sửa giao diện${surfaceTarget.targetId ? ` · #${surfaceTarget.targetId}` : ''}`
               : 'Đang cập nhật State (chỉ gửi state)'}
           </Text>
           {onClearSurfaceTarget && (
@@ -132,18 +149,85 @@ export function MessageComposer({
         </View>
       )}
 
-      {showQuickUiChip && (
-        <View style={styles.quickRow}>
+      <View style={styles.modeBar}>
+        <View
+          style={[styles.modeToggle, surfaceTarget && styles.modeToggleMuted]}
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Chế độ khung chat"
+        >
           <Pressable
-            style={({ pressed }) => [styles.quickChip, pressed && styles.quickChipPressed]}
-            onPress={handleQuickUi}
-            accessibilityRole="button"
-            accessibilityLabel="Chèn lệnh /ui"
+            testID="composer-mode-ui"
+            style={({ pressed }) => [
+              styles.modePill,
+              uiActive && styles.modePillActive,
+              pressed && !toggleDisabled && styles.modePillPressed,
+            ]}
+            disabled={toggleDisabled}
+            onPress={() => handleSelectMode('ui')}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: uiActive, disabled: toggleDisabled }}
           >
-            <Text style={styles.quickChipText}>+ /ui Tạo giao diện</Text>
+            <Text style={[styles.modePillText, uiActive && styles.modePillTextActive]}>Tạo UI</Text>
+          </Pressable>
+
+          <Pressable
+            testID="composer-mode-text"
+            style={({ pressed }) => [
+              styles.modePill,
+              textActive && styles.modePillActive,
+              pressed && !toggleDisabled && styles.modePillPressed,
+            ]}
+            disabled={toggleDisabled}
+            onPress={() => handleSelectMode('text')}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: textActive, disabled: toggleDisabled }}
+          >
+            <Text style={[styles.modePillText, textActive && styles.modePillTextActive]}>
+              Nhắn tin
+            </Text>
           </Pressable>
         </View>
-      )}
+
+        {surfaceTarget ? (
+          <Text style={styles.modeOverrideHint} numberOfLines={1}>
+            Đang chỉnh thẻ
+          </Text>
+        ) : (
+          llmProviders.length > 1 &&
+          composerMode === 'ui' &&
+          onSelectLlmId && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.llmRow}
+              style={styles.llmScroll}
+            >
+              {llmProviders.map((provider) => {
+                const active = provider.id === selectedLlmId;
+                return (
+                  <Pressable
+                    key={provider.id}
+                    testID={`llm-select-${provider.id}`}
+                    style={({ pressed }) => [
+                      styles.llmChip,
+                      active && styles.llmChipActive,
+                      pressed && !toggleDisabled && styles.modePillPressed,
+                    ]}
+                    disabled={toggleDisabled}
+                    onPress={() => onSelectLlmId(provider.id)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active, disabled: toggleDisabled }}
+                  >
+                    <Text style={[styles.llmChipText, active && styles.llmChipTextActive]}>
+                      {provider.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )
+        )}
+      </View>
 
       <View style={styles.composerRow}>
         <TextInput
@@ -171,10 +255,10 @@ export function MessageComposer({
           style={({ pressed }) => [
             styles.sendBtn,
             isEditMode && styles.sendBtnEdit,
-            pressed && !disabled && styles.sendBtnPressed,
-            disabled && styles.sendBtnDisabled,
+            pressed && !sendDisabled && styles.sendBtnPressed,
+            sendDisabled && styles.sendBtnDisabled,
           ]}
-          disabled={disabled}
+          disabled={sendDisabled}
           onPress={handleSubmit}
           accessibilityRole="button"
           accessibilityLabel={sendLabel}
@@ -236,24 +320,78 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: color.danger,
   },
-  quickRow: {
+  modeBar: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
   },
-  quickChip: {
+  modeToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: color.surfaceMuted,
     borderWidth: 1,
     borderColor: color.border,
     borderRadius: radius.pill,
+    padding: 3,
+    gap: 2,
+  },
+  modeToggleMuted: {
+    opacity: 0.72,
+  },
+  modePill: {
+    borderRadius: radius.pill,
     paddingHorizontal: space.md,
     paddingVertical: 5,
   },
-  quickChipPressed: {
-    backgroundColor: color.border,
+  modePillActive: {
+    backgroundColor: color.primary,
   },
-  quickChipText: {
+  modePillPressed: {
+    opacity: 0.85,
+  },
+  modePillText: {
     ...font.caption,
-    color: color.primary,
+    color: color.textMuted,
+    fontWeight: '700',
+  },
+  modePillTextActive: {
+    color: color.onPrimary,
+  },
+  modeOverrideHint: {
+    ...font.caption,
+    color: color.textSubtle,
+    fontStyle: 'italic',
+  },
+  llmScroll: {
+    flexGrow: 0,
+    maxWidth: '58%',
+  },
+  llmRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  llmChip: {
+    borderWidth: 1,
+    borderColor: color.borderStrong,
+    borderRadius: radius.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    backgroundColor: color.surfaceSubtle,
+  },
+  llmChipActive: {
+    borderColor: color.primary,
+    backgroundColor: color.primarySoft,
+  },
+  llmChipText: {
+    ...font.caption,
+    fontSize: 11,
+    color: color.textMuted,
+    fontWeight: '600',
+  },
+  llmChipTextActive: {
+    color: color.primaryPressed,
     fontWeight: '700',
   },
   composerRow: {

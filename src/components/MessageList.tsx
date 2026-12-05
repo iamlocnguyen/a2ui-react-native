@@ -18,7 +18,10 @@ import type { SurfaceTargetSelection } from '../hooks/useChatMessages';
 import { ChatMessage } from '../services/chatMessageApi';
 import { ChatSessionStatus } from '../services/chatSessionApi';
 import { color, elevation, font, radius, space } from '../theme/tokens';
-import { isNearBottom, resolveMessageVariant, UI_STARTER_PROMPTS } from './uiLogic';
+import {
+  isNearBottom,
+  resolveMessageVariant,
+} from './uiLogic';
 
 interface MessageListProps {
   sessionId: string;
@@ -181,7 +184,7 @@ const MessageRow = memo(function MessageRow({
                 accessibilityState={{ selected: isEditMode }}
               >
                 <Text style={[styles.modeChipText, isEditMode && styles.modeChipTextEditActive]}>
-                  /edit UI
+                  Sửa UI
                 </Text>
               </Pressable>
             </View>
@@ -265,7 +268,6 @@ export function MessageList({
   onSelectSurfaceTarget,
   onSurfaceStateChange,
   onSubmitAction,
-  onPickStarterPrompt,
 }: MessageListProps) {
   const registry: A2uiRegistry = useA2uiRegistry();
   const listRef = useRef<FlatList<ChatMessage>>(null);
@@ -386,28 +388,16 @@ export function MessageList({
     return (
       <View style={styles.emptyWrap}>
         <View style={[styles.emptyCard, elevation(1)]}>
-          <Text style={styles.emptyTitle}>Bắt đầu cuộc trò chuyện</Text>
+          <Text style={styles.emptyTitle}>Bắt đầu tạo giao diện</Text>
           <Text style={styles.emptySub}>
-            Nhắn tin bình thường hoặc gõ <Text style={styles.codeSpan}>/ui</Text> kèm mô tả để AI
-            tạo giao diện tương tác ngay trong khung chat.
+            Nhập mô tả bất kỳ để AI sinh giao diện tương tác, gõ câu lệnh{' '}
+            <Text style={styles.codeSpan}>SELECT ...</Text> để hiển thị bảng SQL trực tiếp, hoặc
+            chuyển sang <Text style={styles.codeSpan}>Nhắn tin</Text> để trò chuyện thường.
           </Text>
-          {sessionStatus === 'OPEN' && onPickStarterPrompt && (
-            <View style={styles.starterRow}>
-              {UI_STARTER_PROMPTS.map((item) => (
-                <Pressable
-                  key={item.label}
-                  style={({ pressed }) => [styles.starterChip, pressed && styles.starterChipPressed]}
-                  onPress={() => onPickStarterPrompt(item.prompt)}
-                >
-                  <Text style={styles.starterChipText}>+ {item.label}</Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
         </View>
       </View>
     );
-  }, [loading, onPickStarterPrompt, sessionStatus]);
+  }, [loading]);
 
   return (
     <View style={styles.container}>
@@ -693,29 +683,6 @@ const styles = StyleSheet.create({
   codeSpan: {
     fontWeight: '700',
     color: color.primary,
-  },
-  starterRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: space.sm,
-    marginTop: space.sm,
-  },
-  starterChip: {
-    backgroundColor: color.primarySoft,
-    borderWidth: 1,
-    borderColor: color.primaryBorder,
-    borderRadius: radius.pill,
-    paddingHorizontal: space.md,
-    paddingVertical: 7,
-  },
-  starterChipPressed: {
-    backgroundColor: color.primaryBorder,
-  },
-  starterChipText: {
-    ...font.caption,
-    color: color.primaryPressed,
-    fontWeight: '700',
   },
   typingRow: {
     flexDirection: 'row',

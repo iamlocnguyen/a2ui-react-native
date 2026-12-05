@@ -1,18 +1,29 @@
 import * as Crypto from 'expo-crypto';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useA2uiRegistry } from '../a2ui/A2uiProvider';
 import { applyStatePatch, applyUiPatches } from '../a2ui/patch';
 import { defaultA2uiRegistry } from '../a2ui/registry';
-import type { A2uiPatchEnvelope, A2uiValues } from '../a2ui/types';
+import type { A2uiPatchEnvelope, A2uiRegistry, A2uiValues } from '../a2ui/types';
 import { validateA2uiDocument } from '../a2ui/validate';
 import {
+  ComposerInputMode,
+  EffectiveSendMode,
+  SurfaceTargetSelection,
+  resolveComposerRoute,
+  resolvePendingIdempotencyKey,
+  resolveTargetMessageForRoute,
+  shouldClearPendingKeyOnError,
+} from '../services/composerRouting';
+import {
   ChatMessage,
-  ComposerMode,
+  LlmProviderInfo,
   editUiSurface,
+  executeSqlQuery,
   generateUiMessage,
   getSurfaceSnapshot,
   isChatMessage,
   listChatMessages,
-  parseComposerCommand,
+  listLlmProviders,
   sendChatMessage,
   submitUiAction,
   updateSurfaceState,
@@ -20,23 +31,20 @@ import {
 import { ChatSession } from '../services/chatSessionApi';
 import { HttpError, RequestCancelledError } from '../services/http';
 
-export interface SurfaceTargetSelection {
-  messageId: string;
-  mode: 'state' | 'edit';
-  targetId?: string;
-}
+export type { ComposerInputMode, SurfaceTargetSelection };
 
 export function applyPatchEnvelopeToMessage(
   msg: ChatMessage,
-  envelope: A2uiPatchEnvelope
+  envelope: A2uiPatchEnvelope,
+  registry: A2uiRegistry = defaultA2uiRegistry
 ): ChatMessage | null {
   let nextUiPayload = msg.uiPayload;
   if (envelope.uiPatch && envelope.uiPatch.length > 0) {
-    const currentDoc = validateA2uiDocument(msg.uiPayload, defaultA2uiRegistry);
+    const currentDoc = validateA2uiDocument(msg.uiPayload, registry);
     if (!currentDoc) {
       return null;
     }
-    const patched = applyUiPatches(currentDoc, envelope.uiPatch, defaultA2uiRegistry);
+    const patched = applyUiPatches(currentDoc, envelope.uiPatch, registry);
     if (!patched.ok) {
       return null;
     }
@@ -99,8 +107,12 @@ export interface UseChatMessagesOptions {
 }
 
 export function useChatMessages({ activeSession, onSessionClosed }: UseChatMessagesOptions) {
+  const registry = useA2uiRegistry();
   const [state, setState] = useState<MessagesState>(INITIAL_STATE);
   const [sending, setSending] = useState(false);
+  const [composerMode, setComposerModeState] = useState<ComposerInputMode>('ui');
+  const [llmProviders, setLlmProviders] = useState<LlmProviderInfo[]>([]);
+  const [selectedLlmId, setSelectedLlmId] = useState<string | null>(null);
   const [scopedSurfaceTarget, setScopedSurfaceTarget] = useState<{
     sessionId: string | null;
     target: SurfaceTargetSelection | null;
@@ -111,6 +123,7 @@ export function useChatMessages({ activeSession, onSessionClosed }: UseChatMessa
   const activeSessionIdRef = useRef<string | null>(null);
   const onSessionClosedRef = useRef(onSessionClosed);
   const pendingUiKeyRef = useRef<{ sessionId: string; prompt: string; key: string } | null>(null);
+  const pendingSqlKeyRef = useRef<{ sessionId: string; prompt: string; key: string } | null>(null);
   const pendingEditKeyRef = useRef<{
     sessionId: string;
     surfaceMessageId: string;
@@ -159,6 +172,33 @@ export function useChatMessages({ activeSession, onSessionClosed }: UseChatMessa
     },
     []
   );
+
+  const setComposerMode = useCallback((next: ComposerInputMode) => {
+    const activeId = activeSessionIdRef.current;
+    setComposerModeState(next);
+    setScopedSurfaceTarget({ sessionId: activeId, target: null });
+    if (activeId) {
+      setState((prev) => (prev.sessionId === activeId && prev.error !== null ? { ...prev, error: null } : prev));
+    }
+  }, []);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    void listLlmProviders({ signal: abort.signal })
+      .then((providers) => {
+        setLlmProviders(providers);
+        if (providers.length > 0) {
+          const primary = providers.find((p) => p.primary) ?? providers[0];
+          setSelectedLlmId((prev) => (prev && providers.some((p) => p.id === prev) ? prev : primary.id));
+        }
+      })
+      .catch(() => {
+        // Optional discovery; leave empty when offline or unconfigured
+      });
+    return () => {
+      abort.abort();
+    };
+  }, []);
 
   useEffect(() => {
     liveValuesBySurfaceRef.current.clear();
@@ -271,7 +311,7 @@ export function useChatMessages({ activeSession, onSessionClosed }: UseChatMessa
           if (item.id !== envelope.surfaceMessageId) {
             return item;
           }
-          const patched = applyPatchEnvelopeToMessage(item, envelope);
+          const patched = applyPatchEnvelopeToMessage(item, envelope, registry);
           if (!patched) {
             appliedOk = false;
             return item;
@@ -284,89 +324,106 @@ export function useChatMessages({ activeSession, onSessionClosed }: UseChatMessa
         await resyncSurface(targetSessionId, envelope.surfaceMessageId);
       }
     },
-    [resyncSurface]
+    [registry, resyncSurface]
   );
-
-  const findLatestUiMessage = useCallback((): ChatMessage | null => {
-    const list = itemsRef.current;
-    for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i].kind === 'UI') {
-        return list[i];
-      }
-    }
-    return null;
-  }, []);
 
   const sendMessage = useCallback(
     async (rawContent: string): Promise<ChatMessage | null> => {
-      const targetSessionId = activeSessionIdRef.current;
-      if (!targetSessionId || sendingRef.current) {
-        return null;
-      }
-
-      let parsed: { mode: ComposerMode; prompt: string };
-      try {
-        parsed = parseComposerCommand(rawContent);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Nội dung tin nhắn không hợp lệ.';
-        setState((prev) => ({ ...prev, sessionId: targetSessionId, error: msg }));
+      const sessionIdAtSend = activeSessionIdRef.current;
+      if (!sessionIdAtSend || sendingRef.current) {
         return null;
       }
 
       const activeTarget = surfaceTarget;
-      const effectiveMode: 'ui' | 'edit' | 'state' | 'text' =
-        parsed.mode === 'ui'
-          ? 'ui'
-          : parsed.mode === 'edit'
-            ? 'edit'
-            : activeTarget?.mode === 'edit'
-              ? 'edit'
-              : activeTarget?.mode === 'state'
-                ? 'state'
-                : 'text';
-
-      const targetMsg =
-        effectiveMode === 'edit' || effectiveMode === 'state'
-          ? (itemsRef.current.find((m) => m.id === activeTarget?.messageId && m.kind === 'UI') ??
-              (effectiveMode === 'edit' ? findLatestUiMessage() : null))
-          : null;
-
-      if ((effectiveMode === 'edit' || effectiveMode === 'state') && !targetMsg) {
-        setState((prev) => ({
-          ...prev,
-          sessionId: targetSessionId,
-          error: 'Chưa có giao diện A2UI nào để chỉnh sửa.',
-        }));
+      let route;
+      try {
+        route = resolveComposerRoute({
+          rawContent,
+          composerMode,
+          surfaceTarget: activeTarget,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Nội dung tin nhắn không hợp lệ.';
+        setState((prev) => ({ ...prev, sessionId: sessionIdAtSend, error: msg }));
         return null;
       }
 
+      const effectiveMode = route.mode;
+      const targetResolution = resolveTargetMessageForRoute(
+        itemsRef.current,
+        effectiveMode,
+        activeTarget
+      );
+      if (!targetResolution.ok) {
+        if (targetResolution.orphanedTarget) {
+          setSurfaceTarget(null);
+        }
+        setState((prev) => ({
+          ...prev,
+          sessionId: sessionIdAtSend,
+          error: targetResolution.error,
+        }));
+        return null;
+      }
+      const targetMsg = targetResolution.target;
+
       sendingRef.current = true;
       setSending(true);
-      setState((prev) => (prev.sessionId === targetSessionId ? { ...prev, error: null } : prev));
+      setState((prev) => (prev.sessionId === sessionIdAtSend ? { ...prev, error: null } : prev));
 
       try {
         if (effectiveMode === 'ui') {
-          const pending = pendingUiKeyRef.current;
-          const idempotencyKey =
-            pending && pending.sessionId === targetSessionId && pending.prompt === parsed.prompt
-              ? pending.key
-              : Crypto.randomUUID();
+          const idempotencyKey = resolvePendingIdempotencyKey(
+            pendingUiKeyRef.current,
+            (entry) => entry.sessionId === sessionIdAtSend && entry.prompt === route.prompt,
+            () => Crypto.randomUUID()
+          );
           pendingUiKeyRef.current = {
-            sessionId: targetSessionId,
-            prompt: parsed.prompt,
+            sessionId: sessionIdAtSend,
+            prompt: route.prompt,
             key: idempotencyKey,
           };
 
-          const result = await generateUiMessage(targetSessionId, parsed.prompt, idempotencyKey);
+          const result = await generateUiMessage(sessionIdAtSend, route.prompt, idempotencyKey, {
+            llmId: selectedLlmId ?? undefined,
+          });
           pendingUiKeyRef.current = null;
-          if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId) {
+          if (!mountedRef.current || activeSessionIdRef.current !== sessionIdAtSend) {
             return null;
           }
           setState((prev) => ({
             ...prev,
-            sessionId: targetSessionId,
+            sessionId: sessionIdAtSend,
             items: mergeMessagesById(
-              prev.sessionId === targetSessionId ? prev.items : [],
+              prev.sessionId === sessionIdAtSend ? prev.items : [],
+              [result.userMessage, result.assistantMessage]
+            ),
+          }));
+          return result.assistantMessage;
+        }
+
+        if (effectiveMode === 'sql') {
+          const idempotencyKey = resolvePendingIdempotencyKey(
+            pendingSqlKeyRef.current,
+            (entry) => entry.sessionId === sessionIdAtSend && entry.prompt === route.prompt,
+            () => Crypto.randomUUID()
+          );
+          pendingSqlKeyRef.current = {
+            sessionId: sessionIdAtSend,
+            prompt: route.prompt,
+            key: idempotencyKey,
+          };
+
+          const result = await executeSqlQuery(sessionIdAtSend, route.prompt, idempotencyKey);
+          pendingSqlKeyRef.current = null;
+          if (!mountedRef.current || activeSessionIdRef.current !== sessionIdAtSend) {
+            return null;
+          }
+          setState((prev) => ({
+            ...prev,
+            sessionId: sessionIdAtSend,
+            items: mergeMessagesById(
+              prev.sessionId === sessionIdAtSend ? prev.items : [],
               [result.userMessage, result.assistantMessage]
             ),
           }));
@@ -376,28 +433,28 @@ export function useChatMessages({ activeSession, onSessionClosed }: UseChatMessa
         if (effectiveMode === 'edit' && targetMsg) {
           const baseRevision = targetMsg.surfaceRevision ?? 0;
           const currentState = liveValuesBySurfaceRef.current.get(targetMsg.id) ?? targetMsg.surfaceState ?? undefined;
-          const pendingEdit = pendingEditKeyRef.current;
-          const idempotencyKey =
-            pendingEdit &&
-            pendingEdit.sessionId === targetSessionId &&
-            pendingEdit.surfaceMessageId === targetMsg.id &&
-            pendingEdit.targetId === activeTarget?.targetId &&
-            pendingEdit.prompt === parsed.prompt
-              ? pendingEdit.key
-              : Crypto.randomUUID();
+          const idempotencyKey = resolvePendingIdempotencyKey(
+            pendingEditKeyRef.current,
+            (entry) =>
+              entry.sessionId === sessionIdAtSend &&
+              entry.surfaceMessageId === targetMsg.id &&
+              entry.targetId === activeTarget?.targetId &&
+              entry.prompt === route.prompt,
+            () => Crypto.randomUUID()
+          );
           pendingEditKeyRef.current = {
-            sessionId: targetSessionId,
+            sessionId: sessionIdAtSend,
             surfaceMessageId: targetMsg.id,
             targetId: activeTarget?.targetId,
-            prompt: parsed.prompt,
+            prompt: route.prompt,
             key: idempotencyKey,
           };
 
           const envelope = await editUiSurface(
-            targetSessionId,
+            sessionIdAtSend,
             targetMsg.id,
             {
-              prompt: parsed.prompt,
+              prompt: route.prompt,
               baseRevision,
               targetId: activeTarget?.targetId,
               state: currentState,
@@ -405,20 +462,20 @@ export function useChatMessages({ activeSession, onSessionClosed }: UseChatMessa
             idempotencyKey
           );
           pendingEditKeyRef.current = null;
-          if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId) {
+          if (!mountedRef.current || activeSessionIdRef.current !== sessionIdAtSend) {
             return null;
           }
           if (isChatMessage(envelope.userMessage)) {
             const userMsg = envelope.userMessage;
             setState((prev) => ({
               ...prev,
-              sessionId: targetSessionId,
-              items: mergeMessagesById(prev.sessionId === targetSessionId ? prev.items : [], [userMsg]),
+              sessionId: sessionIdAtSend,
+              items: mergeMessagesById(prev.sessionId === sessionIdAtSend ? prev.items : [], [userMsg]),
             }));
           } else {
-            await reconcileMessages(targetSessionId);
+            await reconcileMessages(sessionIdAtSend);
           }
-          await applyEnvelopeOrResync(targetSessionId, envelope);
+          await applyEnvelopeOrResync(sessionIdAtSend, envelope);
           setSurfaceTarget(null);
           return targetMsg;
         }
@@ -426,81 +483,93 @@ export function useChatMessages({ activeSession, onSessionClosed }: UseChatMessa
         if (effectiveMode === 'state' && targetMsg) {
           const baseRevision = targetMsg.surfaceRevision ?? 0;
           const currentState = liveValuesBySurfaceRef.current.get(targetMsg.id) ?? targetMsg.surfaceState ?? undefined;
-          const pendingState = pendingStateKeyRef.current;
-          const idempotencyKey =
-            pendingState &&
-            pendingState.sessionId === targetSessionId &&
-            pendingState.surfaceMessageId === targetMsg.id &&
-            pendingState.prompt === parsed.prompt
-              ? pendingState.key
-              : Crypto.randomUUID();
+          const idempotencyKey = resolvePendingIdempotencyKey(
+            pendingStateKeyRef.current,
+            (entry) =>
+              entry.sessionId === sessionIdAtSend &&
+              entry.surfaceMessageId === targetMsg.id &&
+              entry.prompt === route.prompt,
+            () => Crypto.randomUUID()
+          );
           pendingStateKeyRef.current = {
-            sessionId: targetSessionId,
+            sessionId: sessionIdAtSend,
             surfaceMessageId: targetMsg.id,
-            prompt: parsed.prompt,
+            prompt: route.prompt,
             key: idempotencyKey,
           };
 
           const envelope = await updateSurfaceState(
-            targetSessionId,
+            sessionIdAtSend,
             targetMsg.id,
             {
               baseRevision,
-              prompt: parsed.prompt,
+              prompt: route.prompt,
               state: currentState,
             },
             idempotencyKey
           );
           pendingStateKeyRef.current = null;
-          if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId) {
+          if (!mountedRef.current || activeSessionIdRef.current !== sessionIdAtSend) {
             return null;
           }
           if (isChatMessage(envelope.userMessage)) {
             const userMsg = envelope.userMessage;
             setState((prev) => ({
               ...prev,
-              sessionId: targetSessionId,
-              items: mergeMessagesById(prev.sessionId === targetSessionId ? prev.items : [], [userMsg]),
+              sessionId: sessionIdAtSend,
+              items: mergeMessagesById(prev.sessionId === sessionIdAtSend ? prev.items : [], [userMsg]),
             }));
           } else {
-            await reconcileMessages(targetSessionId);
+            await reconcileMessages(sessionIdAtSend);
           }
-          await applyEnvelopeOrResync(targetSessionId, envelope);
+          await applyEnvelopeOrResync(sessionIdAtSend, envelope);
           setSurfaceTarget(null);
           return targetMsg;
         }
 
-        const created = await sendChatMessage(targetSessionId, parsed.prompt);
-        if (!mountedRef.current || activeSessionIdRef.current !== targetSessionId) {
+        const created = await sendChatMessage(sessionIdAtSend, route.prompt);
+        if (!mountedRef.current || activeSessionIdRef.current !== sessionIdAtSend) {
           return null;
         }
         setState((prev) => ({
           ...prev,
-          sessionId: targetSessionId,
-          items: mergeMessagesById(prev.sessionId === targetSessionId ? prev.items : [], [created]),
+          sessionId: sessionIdAtSend,
+          items: mergeMessagesById(prev.sessionId === sessionIdAtSend ? prev.items : [], [created]),
         }));
         return created;
       } catch (err) {
+        if (shouldClearPendingKeyOnError(err)) {
+          if (effectiveMode === 'ui') {
+            pendingUiKeyRef.current = null;
+          } else if (effectiveMode === 'sql') {
+            pendingSqlKeyRef.current = null;
+          } else if (effectiveMode === 'edit') {
+            pendingEditKeyRef.current = null;
+          } else if (effectiveMode === 'state') {
+            pendingStateKeyRef.current = null;
+          }
+        }
         if (err instanceof HttpError && err.status === 409) {
           if (err.code === 'SURFACE_REVISION_CONFLICT' && targetMsg) {
-            await resyncSurface(targetSessionId, targetMsg.id);
+            await resyncSurface(sessionIdAtSend, targetMsg.id);
           } else if (
             err.code !== 'GENERATION_IN_PROGRESS' &&
             err.code !== 'ACTION_TARGET_GONE' &&
             err.code !== 'ALREADY_SUBMITTED'
           ) {
             pendingUiKeyRef.current = null;
+            pendingSqlKeyRef.current = null;
             pendingEditKeyRef.current = null;
             pendingStateKeyRef.current = null;
-            onSessionClosedRef.current?.(targetSessionId, null);
+            onSessionClosedRef.current?.(sessionIdAtSend, null);
           }
         }
-        if (mountedRef.current && activeSessionIdRef.current === targetSessionId) {
+        if (mountedRef.current && activeSessionIdRef.current === sessionIdAtSend) {
           const msg = err instanceof Error ? err.message : 'Không gửi được tin nhắn.';
-          setState((prev) => (prev.sessionId === targetSessionId ? { ...prev, error: msg } : prev));
+          setState((prev) => (prev.sessionId === sessionIdAtSend ? { ...prev, error: msg } : prev));
         }
         if (shouldReconcileAfterSendError(effectiveMode, err)) {
-          void reconcileMessages(targetSessionId);
+          void reconcileMessages(sessionIdAtSend);
         }
         return null;
       } finally {
@@ -510,7 +579,15 @@ export function useChatMessages({ activeSession, onSessionClosed }: UseChatMessa
         }
       }
     },
-    [applyEnvelopeOrResync, findLatestUiMessage, reconcileMessages, resyncSurface, setSurfaceTarget, surfaceTarget]
+    [
+      applyEnvelopeOrResync,
+      composerMode,
+      reconcileMessages,
+      resyncSurface,
+      selectedLlmId,
+      setSurfaceTarget,
+      surfaceTarget,
+    ]
   );
 
   const submitSurfaceAction = useCallback(
@@ -576,6 +653,11 @@ export function useChatMessages({ activeSession, onSessionClosed }: UseChatMessa
     loading: sessionId !== null && (!isCurrent || state.loading),
     sending,
     error: isCurrent ? state.error : null,
+    composerMode,
+    setComposerMode,
+    llmProviders,
+    selectedLlmId,
+    setSelectedLlmId,
     surfaceTarget,
     setSurfaceTarget,
     clearError,
@@ -586,7 +668,7 @@ export function useChatMessages({ activeSession, onSessionClosed }: UseChatMessa
 }
 
 export function shouldReconcileAfterSendError(
-  mode: 'ui' | 'edit' | 'state' | 'text',
+  mode: EffectiveSendMode,
   err: unknown
 ): boolean {
   if (mode === 'text' || err instanceof RequestCancelledError) {

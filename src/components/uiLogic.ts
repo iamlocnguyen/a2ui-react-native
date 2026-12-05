@@ -22,6 +22,21 @@ export const UI_STARTER_PROMPTS = [
   },
 ] as const;
 
+export const SQL_STARTER_PROMPTS = [
+  {
+    label: 'SQL: Phiên chat',
+    prompt: 'SELECT id, title, status, created_at FROM chat_session ORDER BY created_at DESC',
+  },
+  {
+    label: 'SQL: Thống kê tin nhắn',
+    prompt: 'SELECT sender, kind, COUNT(*) AS total FROM chat_message GROUP BY sender, kind ORDER BY total DESC',
+  },
+] as const;
+
+export function starterPromptToDraft(prompt: string): string {
+  return prompt.trim().replace(/^\/ui(?:\s+|$)/i, '').trim();
+}
+
 export function resolveMessageVariant(message: {
   sender?: string | null;
   kind?: string | null;

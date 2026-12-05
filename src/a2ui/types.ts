@@ -34,6 +34,9 @@ export type A2uiGap = 'none' | 'sm' | 'md' | 'lg';
 export type A2uiTextVariant = 'title' | 'body' | 'caption';
 export type A2uiBadgeTone = 'default' | 'success' | 'warning' | 'danger';
 export type A2uiSpacerSize = 'sm' | 'md' | 'lg';
+export type A2uiTableTypeHint = 's' | 'n' | 'o' | 'j' | 'd' | 'b' | 'u';
+export type A2uiTableColumn = [string, A2uiTableTypeHint];
+export type A2uiTableCell = string | number | boolean | null;
 
 export interface A2uiBaseNode {
   type: string;
@@ -121,6 +124,15 @@ export interface A2uiSpacerNode extends A2uiBaseNode {
   size?: A2uiSpacerSize;
 }
 
+export interface A2uiTableNode extends A2uiBaseNode {
+  type: 'Table';
+  columns: A2uiTableColumn[];
+  rows: A2uiTableCell[][];
+  truncated?: boolean;
+  hiddenCols?: number;
+  elapsedMs?: number;
+}
+
 export type A2uiNode =
   | A2uiColumnNode
   | A2uiRowNode
@@ -133,6 +145,7 @@ export type A2uiNode =
   | A2uiSelectNode
   | A2uiBadgeNode
   | A2uiSpacerNode
+  | A2uiTableNode
   | A2uiBaseNode;
 
 export interface A2uiDocument {

@@ -12,10 +12,12 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { A2uiProvider } from './src/a2ui/A2uiProvider';
+import { appA2uiRegistry } from './src/a2ui/sqlTable';
 import { AppBar } from './src/components/AppBar';
 import { MessageComposer } from './src/components/MessageComposer';
 import { MessageList } from './src/components/MessageList';
 import { SessionsPanel } from './src/components/SessionsPanel';
+import { starterPromptToDraft } from './src/components/uiLogic';
 import { ApiConfigError, getApiBaseUrl } from './src/config/env';
 import { useChatMessages } from './src/hooks/useChatMessages';
 import { useChatSessions } from './src/hooks/useChatSessions';
@@ -47,6 +49,11 @@ export default function App() {
     loading: loadingMessages,
     sending: sendingMessage,
     error: messageError,
+    composerMode,
+    setComposerMode,
+    llmProviders,
+    selectedLlmId,
+    setSelectedLlmId,
     surfaceTarget,
     setSurfaceTarget,
     clearError,
@@ -74,10 +81,11 @@ export default function App() {
 
   const handlePickStarterPrompt = useCallback(
     (prompt: string) => {
+      setComposerMode('ui');
       clearError();
-      setMessageInput(prompt);
+      setMessageInput(starterPromptToDraft(prompt));
     },
-    [clearError]
+    [clearError, setComposerMode]
   );
 
   const handleQuickNewSession = useCallback(async () => {
@@ -187,6 +195,11 @@ export default function App() {
                   onSend={() => void handleSendMessage()}
                   sending={sendingMessage}
                   sessionStatus={activeSession.status}
+                  composerMode={composerMode}
+                  onChangeComposerMode={setComposerMode}
+                  llmProviders={llmProviders}
+                  selectedLlmId={selectedLlmId}
+                  onSelectLlmId={setSelectedLlmId}
                   surfaceTarget={surfaceTarget}
                   onClearSurfaceTarget={() => setSurfaceTarget(null)}
                 />
@@ -200,8 +213,8 @@ export default function App() {
                 </View>
                 <Text style={styles.onboardingTitle}>Trợ lý giao diện tương tác</Text>
                 <Text style={styles.onboardingDesc}>
-                  Tạo phiên trò chuyện để nhắn tin, sinh form động với /ui, chỉnh sửa cục bộ với
-                  /edit và đồng bộ state tức thì.
+                  Tạo phiên trò chuyện để mô tả và sinh giao diện tương tác trực tiếp trong khung
+                  chat, chỉnh sửa từng phần và đồng bộ state tức thì.
                 </Text>
 
                 {displayError && <Text style={styles.onboardingErr}>{displayError}</Text>}
@@ -273,7 +286,7 @@ export default function App() {
   );
 
   return (
-    <A2uiProvider>
+    <A2uiProvider registry={appA2uiRegistry}>
       {Platform.OS === 'ios' ? (
         <SafeAreaView style={styles.safeArea}>{mainContent}</SafeAreaView>
       ) : (

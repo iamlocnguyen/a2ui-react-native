@@ -8,6 +8,7 @@ import {
   isNearBottom,
   resolveMessageVariant,
   shouldSubmitOnWebKeyPress,
+  starterPromptToDraft,
   truncateTitle,
 } from '../components/uiLogic';
 
@@ -57,6 +58,13 @@ describe('SaaS mobile UI logic helpers', () => {
     expect(UI_STARTER_PROMPTS.length).toBeGreaterThanOrEqual(3);
     for (const item of UI_STARTER_PROMPTS) {
       expect(item.prompt.startsWith('/ui ')).toBe(true);
+      const draft = starterPromptToDraft(item.prompt);
+      expect(draft.length).toBeGreaterThan(0);
+      expect(draft.startsWith('/ui')).toBe(false);
     }
+
+    expect(starterPromptToDraft('  /UI   Tạo bảng điểm  ')).toBe('Tạo bảng điểm');
+    expect(starterPromptToDraft('Tạo form đăng nhập')).toBe('Tạo form đăng nhập');
+    expect(starterPromptToDraft('/ui')).toBe('');
   });
 });

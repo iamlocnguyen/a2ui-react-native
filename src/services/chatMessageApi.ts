@@ -30,6 +30,15 @@ export interface GenerateUiResponse {
   assistantMessage: ChatMessage;
 }
 
+export interface LlmProviderInfo {
+  id: string;
+  label: string;
+  providerType: 'OPENAI_COMPATIBLE' | 'ANTHROPIC';
+  model: string;
+  configured: boolean;
+  primary: boolean;
+}
+
 export interface ChatMessageRequestOptions {
   baseUrl?: string;
   timeoutMs?: number;
@@ -138,11 +147,33 @@ export async function sendChatMessage(
   return data;
 }
 
+export async function listLlmProviders(
+  options: ChatMessageRequestOptions = {}
+): Promise<LlmProviderInfo[]> {
+  const { data } = await requestJson('/api/a2ui/llms', {
+    method: 'GET',
+    baseUrl: options.baseUrl,
+    timeoutMs: options.timeoutMs ?? 5000,
+    signal: options.signal,
+  });
+  if (!Array.isArray(data)) {
+    return [];
+  }
+  return data.filter(
+    (item): item is LlmProviderInfo =>
+      typeof item === 'object' &&
+      item !== null &&
+      typeof (item as Record<string, unknown>).id === 'string' &&
+      typeof (item as Record<string, unknown>).model === 'string' &&
+      (item as Record<string, unknown>).configured === true
+  );
+}
+
 export async function generateUiMessage(
   sessionId: string,
   prompt: string,
   idempotencyKey: string,
-  options: ChatMessageRequestOptions = {}
+  options: ChatMessageRequestOptions & { llmId?: string } = {}
 ): Promise<GenerateUiResponse> {
   if (!UUID_RE.test(sessionId)) {
     throw new Error('Invalid session ID: expected UUID.');
@@ -151,7 +182,10 @@ export async function generateUiMessage(
   const { data } = await requestJson(`/api/chat-sessions/${sessionId}/ui-generations`, {
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
-    body: JSON.stringify({ prompt: trimmed }),
+    body: JSON.stringify({
+      prompt: trimmed,
+      ...(options.llmId ? { llmId: options.llmId } : {}),
+    }),
     baseUrl: options.baseUrl,
     timeoutMs: options.timeoutMs ?? 60000,
     signal: options.signal,
@@ -164,6 +198,39 @@ export async function generateUiMessage(
     !isChatMessage((data as Record<string, unknown>).assistantMessage)
   ) {
     throw new Error('Backend returned an invalid UI generation payload.');
+  }
+  return data as GenerateUiResponse;
+}
+
+export async function executeSqlQuery(
+  sessionId: string,
+  sql: string,
+  idempotencyKey: string,
+  options: ChatMessageRequestOptions & { title?: string } = {}
+): Promise<GenerateUiResponse> {
+  if (!UUID_RE.test(sessionId)) {
+    throw new Error('Invalid session ID: expected UUID.');
+  }
+  const trimmedSql = validateMessageContent(sql);
+  const { data } = await requestJson(`/api/chat-sessions/${sessionId}/sql-queries`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify({
+      sql: trimmedSql,
+      ...(options.title ? { title: options.title } : {}),
+    }),
+    baseUrl: options.baseUrl,
+    timeoutMs: options.timeoutMs ?? 15000,
+    signal: options.signal,
+  });
+
+  if (
+    typeof data !== 'object' ||
+    data === null ||
+    !isChatMessage((data as Record<string, unknown>).userMessage) ||
+    !isChatMessage((data as Record<string, unknown>).assistantMessage)
+  ) {
+    throw new Error('Backend returned an invalid SQL query response.');
   }
   return data as GenerateUiResponse;
 }

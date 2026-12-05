@@ -1,6 +1,8 @@
 import { validateA2uiDocument } from '../a2ui/validate';
 import {
+  executeSqlQuery,
   generateUiMessage,
+  listLlmProviders,
   parseUiCommand,
   submitUiAction,
 } from '../services/chatMessageApi';
@@ -180,6 +182,140 @@ describe('A2UI command routing & API', () => {
       label: 'Vào',
       action: 'submit_login',
       once: true,
+    });
+  });
+
+  it('calls /sql-queries with Idempotency-Key and maps INVALID_SQL_QUERY and SQL_TIMEOUT safely', async () => {
+    globalThis.fetch = jest.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 201,
+      json: async () => ({
+        userMessage: {
+          id: USER_MSG_ID,
+          sessionId: SESSION_ID,
+          sender: 'USER',
+          content: 'SELECT 1',
+          createdAt: '2026-12-05T08:00:00Z',
+          kind: 'TEXT',
+        },
+        assistantMessage: {
+          id: UI_MSG_ID,
+          sessionId: SESSION_ID,
+          sender: 'ASSISTANT',
+          content: 'Kết quả truy vấn SQL',
+          createdAt: '2026-12-05T08:00:01Z',
+          kind: 'UI',
+          sourceMessageId: USER_MSG_ID,
+          uiPayload: {
+            v: 1,
+            r: { t: 'tbl', cols: [['col', 'n']], rw: [[1]] },
+          },
+        },
+      }),
+    }) as typeof fetch;
+
+    const res = await executeSqlQuery(SESSION_ID, '  SELECT 1  ', 'sql-key-1');
+    expect(res.assistantMessage.kind).toBe('UI');
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      `http://127.0.0.1:8080/api/chat-sessions/${SESSION_ID}/sql-queries`,
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'Idempotency-Key': 'sql-key-1' }),
+      })
+    );
+
+    globalThis.fetch = jest.fn().mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: async () => ({ code: 'INVALID_SQL_QUERY', message: 'Only SELECT allowed' }),
+    }) as typeof fetch;
+    await expect(executeSqlQuery(SESSION_ID, 'DROP TABLE x', 'sql-key-2')).rejects.toMatchObject({
+      name: 'HttpError',
+      status: 400,
+      code: 'INVALID_SQL_QUERY',
+    });
+
+    globalThis.fetch = jest.fn().mockResolvedValueOnce({
+      ok: false,
+      status: 504,
+      json: async () => ({ code: 'SQL_TIMEOUT', message: 'Timed out' }),
+    }) as typeof fetch;
+    await expect(executeSqlQuery(SESSION_ID, 'SELECT 1', 'sql-key-3')).rejects.toMatchObject({
+      name: 'HttpError',
+      status: 504,
+      code: 'SQL_TIMEOUT',
+    });
+  });
+
+  it('lists configured LLM providers and sends optional llmId in generateUiMessage', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => [
+          {
+            id: 'gemini',
+            label: 'Gemini 2.5',
+            providerType: 'OPENAI_COMPATIBLE',
+            model: 'gemini-2.5-flash',
+            configured: true,
+            primary: true,
+          },
+          {
+            id: 'claude',
+            label: 'Claude Sonnet',
+            providerType: 'ANTHROPIC',
+            model: 'claude-3-7-sonnet',
+            configured: true,
+            primary: false,
+          },
+          {
+            id: 'disabled_local',
+            label: 'Local Ollama',
+            providerType: 'OPENAI_COMPATIBLE',
+            model: 'qwen2.5',
+            configured: false,
+            primary: false,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => ({
+          userMessage: {
+            id: USER_MSG_ID,
+            sessionId: SESSION_ID,
+            sender: 'USER',
+            content: 'Tạo form',
+            createdAt: '2026-01-01T00:00:00Z',
+            kind: 'TEXT',
+          },
+          assistantMessage: {
+            id: UI_MSG_ID,
+            sessionId: SESSION_ID,
+            sender: 'ASSISTANT',
+            content: 'Form',
+            createdAt: '2026-01-01T00:00:01Z',
+            kind: 'UI',
+            sourceMessageId: USER_MSG_ID,
+            uiPayload: { v: 1, r: { t: 'txt', x: 'ok' } },
+          },
+        }),
+      });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const providers = await listLlmProviders();
+    expect(providers).toHaveLength(2);
+    expect(providers.map((p) => p.id)).toEqual(['gemini', 'claude']);
+
+    await generateUiMessage(SESSION_ID, 'Tạo form', 'llm-sel-key-1', { llmId: 'claude' });
+    const postCall = fetchMock.mock.calls[1];
+    expect(postCall[0]).toBe(`http://127.0.0.1:8080/api/chat-sessions/${SESSION_ID}/ui-generations`);
+    expect(JSON.parse(postCall[1].body as string)).toEqual({
+      prompt: 'Tạo form',
+      llmId: 'claude',
     });
   });
 });
