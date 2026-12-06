@@ -1,6 +1,14 @@
 import { expandA2uiDocument } from '../a2ui/compact';
 import { defaultA2uiRegistry } from '../a2ui/registry';
-import { MAX_SQL_CELL_CHARS, MAX_SQL_COLS, MAX_SQL_ROWS, appA2uiRegistry } from '../a2ui/sqlTable';
+import {
+  MAX_SQL_CELL_CHARS,
+  MAX_SQL_COLS,
+  MAX_SQL_ROWS,
+  TABLE_COL_MAX_WIDTH,
+  TABLE_COL_MIN_WIDTH,
+  appA2uiRegistry,
+  computeTableColumnWidth,
+} from '../a2ui/sqlTable';
 import { validateA2uiDocument } from '../a2ui/validate';
 import { applyPatchEnvelopeToMessage } from '../hooks/useChatMessages';
 import type { ChatMessage } from '../services/chatMessageApi';
@@ -186,5 +194,23 @@ describe('A2UI Table framework component & sql.refresh patching', () => {
       '{"v":1,"r":{"t":"tbl","cols":[["a","s"]],"rw":[["ok"]],"__proto__":{"polluted":true}}}'
     );
     expect(validateA2uiDocument(polluted, appA2uiRegistry)).toBeNull();
+  });
+
+  it('computes dynamic Table column widths within [min, max] for happy, empty, and extreme cells (S1/S2/S5)', () => {
+    expect(computeTableColumnWidth('id', [1, 2, 3])).toBe(TABLE_COL_MIN_WIDTH);
+    expect(computeTableColumnWidth('', [])).toBe(TABLE_COL_MIN_WIDTH);
+    expect(computeTableColumnWidth('flag', [null, true, false])).toBe(TABLE_COL_MIN_WIDTH);
+
+    const midWidth = computeTableColumnWidth('customer_name', ['Nguyen Van A', 'Tran Thi Binh']);
+    expect(midWidth).toBeGreaterThan(TABLE_COL_MIN_WIDTH);
+    expect(midWidth).toBeLessThan(TABLE_COL_MAX_WIDTH);
+
+    expect(computeTableColumnWidth('notes', ['x'.repeat(200)])).toBe(TABLE_COL_MAX_WIDTH);
+    expect(computeTableColumnWidth('html', ['<script>alert("xss")</script>'])).toBeLessThanOrEqual(
+      TABLE_COL_MAX_WIDTH
+    );
+
+    const manyRows = Array.from({ length: 100 }, (_, i) => (i < 50 ? 'a' : 'z'.repeat(200)));
+    expect(computeTableColumnWidth('k', manyRows)).toBe(TABLE_COL_MIN_WIDTH);
   });
 });

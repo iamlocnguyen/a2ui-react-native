@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { color, font, radius, space } from '../theme/tokens';
+import { color, font, radius, space, webOnly } from '../theme/tokens';
 import type {
   A2uiAlertNode,
   A2uiBarChartItem,
@@ -142,7 +142,8 @@ export const metricComponent: A2uiComponentDefinition = {
         : (m.value ?? '—');
     const tc = toneColors(m.tone ?? 'neutral');
     return (
-      <View key={key} style={[styles.kpiCard, { borderLeftColor: tc.border }]}>
+      <View key={key} style={styles.kpiCard}>
+        <View style={[styles.kpiAccentBar, { backgroundColor: tc.border }]} />
         <Text style={styles.kpiLabel} numberOfLines={1}>{m.label}</Text>
         <View style={styles.kpiValueRow}>
           <Text style={styles.kpiValue} selectable>{displayVal}</Text>
@@ -431,13 +432,23 @@ export const extendedPrimitiveComponents: A2uiComponentDefinition[] = [
 
 const styles = StyleSheet.create({
   kpiCard: {
+    position: 'relative',
     backgroundColor: color.surfaceSubtle,
     borderWidth: 1,
     borderColor: color.border,
-    borderLeftWidth: 4,
     borderRadius: radius.md,
-    padding: space.md,
-    gap: 4,
+    paddingLeft: 13,
+    paddingRight: space.md,
+    paddingVertical: space.sm,
+    gap: 2,
+    overflow: 'hidden',
+  },
+  kpiAccentBar: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 3,
   },
   kpiLabel: {
     ...font.caption,
@@ -451,21 +462,25 @@ const styles = StyleSheet.create({
     gap: space.sm,
   },
   kpiValue: {
-    fontSize: 20,
+    fontSize: 18,
+    lineHeight: 24,
     fontWeight: '700',
     color: color.text,
+    fontVariant: ['tabular-nums'],
   },
   kpiDeltaPill: {
-    paddingHorizontal: space.sm,
+    paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: radius.pill,
   },
   kpiDeltaText: {
     ...font.caption,
+    fontSize: 11,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   progressWrap: {
-    gap: 6,
+    gap: 5,
   },
   progressHeader: {
     flexDirection: 'row',
@@ -481,9 +496,10 @@ const styles = StyleSheet.create({
     ...font.caption,
     color: color.textMuted,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   progressTrack: {
-    height: 8,
+    height: 7,
     borderRadius: radius.pill,
     backgroundColor: color.surfaceMuted,
     overflow: 'hidden',
@@ -493,7 +509,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
   },
   chartWrap: {
-    gap: space.sm,
+    gap: 6,
     padding: space.md,
     backgroundColor: color.surfaceSubtle,
     borderWidth: 1,
@@ -506,10 +522,10 @@ const styles = StyleSheet.create({
     color: color.text,
   },
   chartList: {
-    gap: space.sm,
+    gap: 6,
   },
   chartRow: {
-    gap: 4,
+    gap: 3,
   },
   chartRowTop: {
     flexDirection: 'row',
@@ -526,9 +542,10 @@ const styles = StyleSheet.create({
     ...font.caption,
     color: color.textMuted,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   chartTrack: {
-    height: 10,
+    height: 8,
     borderRadius: radius.pill,
     backgroundColor: color.surfaceMuted,
     overflow: 'hidden',
@@ -540,8 +557,9 @@ const styles = StyleSheet.create({
   alertBox: {
     borderWidth: 1,
     borderRadius: radius.md,
-    padding: space.md,
-    gap: 4,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+    gap: 2,
   },
   alertTitle: {
     ...font.small,
@@ -554,15 +572,16 @@ const styles = StyleSheet.create({
   tabsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
+    gap: 5,
   },
   tabPill: {
     paddingHorizontal: space.md,
-    paddingVertical: 6,
+    paddingVertical: 5,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: color.border,
     backgroundColor: color.surfaceSubtle,
+    ...webOnly({ cursor: 'pointer', userSelect: 'none' }),
   },
   tabPillActive: {
     backgroundColor: color.primarySoft,
@@ -578,7 +597,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   ratingWrap: {
-    gap: 4,
+    gap: 3,
   },
   ratingLabel: {
     ...font.small,
@@ -588,13 +607,14 @@ const styles = StyleSheet.create({
   starsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 3,
   },
   starBtn: {
     padding: 2,
+    ...webOnly({ cursor: 'pointer', userSelect: 'none' }),
   },
   starGlyph: {
-    fontSize: 22,
+    fontSize: 20,
     color: color.borderStrong,
   },
   starGlyphFilled: {
@@ -605,5 +625,6 @@ const styles = StyleSheet.create({
     color: color.textMuted,
     marginLeft: 6,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
 });

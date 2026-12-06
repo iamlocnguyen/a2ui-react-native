@@ -1,6 +1,7 @@
 import { shouldReconcileAfterSendError } from '../hooks/useChatMessages';
 import { MAX_MESSAGE_LENGTH } from '../services/chatMessageApi';
 import {
+  parseSaveCommand,
   resolveComposerPresentation,
   resolveComposerRoute,
   resolvePendingIdempotencyKey,
@@ -443,5 +444,20 @@ describe('composerRouting (Option A1 default-UI chat & S1-S11)', () => {
     });
     expect(sqlPresentation.sendDisabled).toBe(false);
     expect(sqlPresentation.sendLabel).toBe('Chạy SQL');
+  });
+
+  it('parses /save commands cleanly while rejecting /saved, /savex, null bytes, and oversized input (S1/S2/S11)', () => {
+    expect(parseSaveCommand('/save')).toEqual({ isSave: true });
+    expect(parseSaveCommand('  /SAVE   ')).toEqual({ isSave: true });
+    expect(parseSaveCommand('/save Quản lý đơn hàng')).toEqual({
+      isSave: true,
+      name: 'Quản lý đơn hàng',
+    });
+    expect(parseSaveCommand('/saved')).toEqual({ isSave: false });
+    expect(parseSaveCommand('/savex demo')).toEqual({ isSave: false });
+    expect(parseSaveCommand('Tạo form /save')).toEqual({ isSave: false });
+
+    expect(() => parseSaveCommand('/save bad\u0000name')).toThrow('null');
+    expect(() => parseSaveCommand(`/save ${'a'.repeat(MAX_MESSAGE_LENGTH)}`)).toThrow('2000');
   });
 });

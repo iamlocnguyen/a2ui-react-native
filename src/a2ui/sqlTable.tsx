@@ -15,6 +15,8 @@ export const MAX_SQL_COLS = 12;
 export const MAX_SQL_ROWS = 50;
 export const MAX_SQL_CELL_CHARS = 120;
 export const MAX_SQL_COL_NAME_CHARS = 40;
+export const TABLE_COL_MIN_WIDTH = 88;
+export const TABLE_COL_MAX_WIDTH = 240;
 
 const ID_RE = /^[a-z][a-z0-9_]{0,31}$/;
 const VALID_TYPE_HINTS = new Set<A2uiTableTypeHint>(['s', 'n', 'o', 'j', 'd', 'b', 'u']);
@@ -119,6 +121,22 @@ function formatCellText(cell: A2uiTableCell): string {
   return String(cell);
 }
 
+export function computeTableColumnWidth(
+  header: string,
+  cells: readonly A2uiTableCell[]
+): number {
+  let maxChars = typeof header === 'string' ? header.length : 0;
+  const sampleLimit = Math.min(cells.length, MAX_SQL_ROWS);
+  for (let i = 0; i < sampleLimit; i++) {
+    const text = formatCellText(cells[i] ?? null);
+    if (text.length > maxChars) {
+      maxChars = text.length;
+    }
+  }
+  const estimated = Math.round(maxChars * 7.5 + 24);
+  return Math.max(TABLE_COL_MIN_WIDTH, Math.min(TABLE_COL_MAX_WIDTH, estimated));
+}
+
 /**
  * Dynamic tabular data component for rendering arbitrary SQL query results in A2UI surfaces.
  */
@@ -180,6 +198,14 @@ export const sqlTableComponent: A2uiComponentDefinition = {
     const truncated = Boolean(tbl.truncated);
     const hiddenCols = tbl.hiddenCols ?? 0;
     const isCards = tbl.layout === 'cards';
+    const colWidths = isCards
+      ? []
+      : cols.map(([colName], colIdx) =>
+          computeTableColumnWidth(
+            colName,
+            rows.map((r) => r[colIdx] ?? null)
+          )
+        );
 
     return (
       <View key={key} style={styles.wrapper}>
@@ -228,7 +254,12 @@ export const sqlTableComponent: A2uiComponentDefinition = {
               {cols.map(([colName, hint], colIdx) => (
                 <View
                   key={`${colIdx}-${colName}`}
-                  style={[styles.cell, styles.headerCell, hint === 'n' && styles.numericCell]}
+                  style={[
+                    styles.cell,
+                    styles.headerCell,
+                    { width: colWidths[colIdx] ?? TABLE_COL_MIN_WIDTH },
+                    hint === 'n' && styles.numericCell,
+                  ]}
                 >
                   <Text
                     style={[styles.headerText, hint === 'n' && styles.numericText]}
@@ -258,7 +289,11 @@ export const sqlTableComponent: A2uiComponentDefinition = {
                     return (
                       <View
                         key={colIdx}
-                        style={[styles.cell, isNumeric && styles.numericCell]}
+                        style={[
+                          styles.cell,
+                          { width: colWidths[colIdx] ?? TABLE_COL_MIN_WIDTH },
+                          isNumeric && styles.numericCell,
+                        ]}
                       >
                         <Text
                           selectable
@@ -319,20 +354,19 @@ const styles = StyleSheet.create({
   dataRow: {
     flexDirection: 'row',
     backgroundColor: color.surface,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: 1,
     borderBottomColor: color.border,
   },
   dataRowAlt: {
     backgroundColor: color.surfaceSubtle,
   },
   cell: {
-    width: 140,
     paddingHorizontal: space.md,
-    paddingVertical: space.sm,
+    paddingVertical: 6,
     justifyContent: 'center',
   },
   headerCell: {
-    paddingVertical: 9,
+    paddingVertical: 7,
   },
   numericCell: {
     alignItems: 'flex-end',
@@ -387,8 +421,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   cardsContainer: {
-    padding: space.sm,
-    gap: space.sm,
+    padding: 6,
+    gap: 6,
     backgroundColor: color.surfaceSubtle,
   },
   rowCard: {
@@ -396,8 +430,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.border,
     borderRadius: radius.sm,
-    padding: space.md,
-    gap: 6,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+    gap: 4,
   },
   cardFieldRow: {
     flexDirection: 'row',

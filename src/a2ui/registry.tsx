@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, Switch as NativeSwitch, Text, TextInput, View } from 'react-native';
-import { color, elevation, font, hit, radius, space } from '../theme/tokens';
+import { color, elevation, font, hit, radius, space, webOnly } from '../theme/tokens';
 import {
   A2UI_RESERVED_KEYS,
   A2uiBadgeNode,
@@ -29,15 +29,15 @@ const SPACER_SIZES = new Set<A2uiSpacerSize>(['sm', 'md', 'lg']);
 
 const GAP_MAP: Record<A2uiGap, number> = {
   none: 0,
-  sm: 6,
-  md: 10,
-  lg: 16,
+  sm: 4,
+  md: 8,
+  lg: 12,
 };
 
 const SPACER_MAP: Record<A2uiSpacerSize, number> = {
-  sm: 6,
-  md: 12,
-  lg: 20,
+  sm: 4,
+  md: 10,
+  lg: 16,
 };
 
 function hasControlChar(value: string, allowNewlines: boolean): boolean {
@@ -678,7 +678,9 @@ const styles = StyleSheet.create({
     borderColor: color.border,
     borderRadius: radius.md,
     padding: space.md,
-    gap: space.md,
+    gap: space.sm,
+    minWidth: 0,
+    overflow: 'hidden',
     ...elevation(1),
   },
   textTitle: {
@@ -687,9 +689,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   textBody: {
-    ...font.small,
-    fontSize: 14,
-    lineHeight: 20,
+    ...font.body,
     color: color.text,
     flexShrink: 1,
   },
@@ -699,7 +699,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   inputGroup: {
-    gap: 5,
+    gap: 4,
   },
   inputLabel: {
     ...font.label,
@@ -707,28 +707,30 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   input: {
-    minHeight: hit.min,
+    minHeight: hit.control,
     borderWidth: 1,
     borderColor: color.borderStrong,
     borderRadius: radius.sm,
     paddingHorizontal: space.md,
-    paddingVertical: 10,
+    paddingVertical: 7,
     fontSize: 14,
+    lineHeight: 20,
     color: color.text,
     backgroundColor: color.surface,
   },
   inputMultiline: {
-    minHeight: 72,
+    minHeight: 68,
     textAlignVertical: 'top',
   },
   button: {
-    minHeight: hit.min,
+    minHeight: hit.control,
     backgroundColor: color.primary,
     borderRadius: radius.sm,
     paddingHorizontal: space.lg,
-    paddingVertical: 10,
+    paddingVertical: 7,
     alignItems: 'center',
     justifyContent: 'center',
+    ...webOnly({ cursor: 'pointer', userSelect: 'none' }),
   },
   buttonPressed: {
     backgroundColor: color.primaryPressed,
@@ -743,7 +745,8 @@ const styles = StyleSheet.create({
   },
   buttonText: {
     color: color.onPrimary,
-    fontSize: 14,
+    fontSize: 13,
+    lineHeight: 18,
     fontWeight: '700',
   },
   buttonSubmittedText: {
@@ -752,30 +755,31 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
     backgroundColor: color.border,
-    marginVertical: space.xs,
+    marginVertical: 2,
   },
   switchRow: {
-    minHeight: hit.min,
+    minHeight: hit.control,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: space.md,
-    paddingVertical: 4,
+    paddingVertical: 2,
   },
   selectRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: space.sm,
+    gap: 6,
   },
   selectChip: {
-    minHeight: 38,
+    minHeight: hit.webMin,
     borderWidth: 1,
     borderColor: color.borderStrong,
     borderRadius: radius.pill,
     paddingHorizontal: space.md,
-    paddingVertical: 7,
+    paddingVertical: 5,
     backgroundColor: color.surface,
     justifyContent: 'center',
+    ...webOnly({ cursor: 'pointer', userSelect: 'none' }),
   },
   selectChipActive: {
     borderColor: color.primary,
@@ -783,7 +787,6 @@ const styles = StyleSheet.create({
   },
   selectChipText: {
     ...font.caption,
-    fontSize: 13,
     color: color.textMuted,
   },
   selectChipTextActive: {
@@ -793,8 +796,8 @@ const styles = StyleSheet.create({
   badge: {
     alignSelf: 'flex-start',
     borderRadius: radius.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
   },
   badgeDefault: {
     backgroundColor: color.surfaceMuted,

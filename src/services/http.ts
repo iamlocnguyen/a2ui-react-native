@@ -137,6 +137,10 @@ export async function requestJson(
       signal: controller.signal,
     });
 
+    if (response.status === 204) {
+      return { status: 204, data: undefined };
+    }
+
     let jsonBody: unknown;
     try {
       jsonBody = await response.json();

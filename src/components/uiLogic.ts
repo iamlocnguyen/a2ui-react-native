@@ -1,8 +1,8 @@
 export type MessageVariant = 'user' | 'assistantText' | 'assistantUi' | 'userAction';
 
 export const NEAR_BOTTOM_PX = 120;
-export const COMPOSER_MIN_HEIGHT = 44;
-export const COMPOSER_MAX_HEIGHT = 136;
+export const COMPOSER_MIN_HEIGHT = 38;
+export const COMPOSER_MAX_HEIGHT = 120;
 
 export const UI_STARTER_PROMPTS = [
   {
@@ -75,8 +75,9 @@ export function shouldSubmitOnWebKeyPress(event: {
   key?: string;
   shiftKey?: boolean;
   isComposing?: boolean;
+  keyCode?: number;
 }): boolean {
-  return event.key === 'Enter' && !event.shiftKey && !event.isComposing;
+  return event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229;
 }
 
 export function formatRelativeTime(isoTimestamp: string | null | undefined, nowMs = Date.now()): string {

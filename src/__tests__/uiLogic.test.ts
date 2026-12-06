@@ -44,6 +44,17 @@ describe('SaaS mobile UI logic helpers', () => {
     expect(shouldSubmitOnWebKeyPress({ key: 'a', shiftKey: false, isComposing: false })).toBe(false);
   });
 
+  it('blocks Safari IME keyCode 229 and empty/malformed web key events (S1/S6)', () => {
+    expect(
+      shouldSubmitOnWebKeyPress({ key: 'Enter', shiftKey: false, isComposing: false, keyCode: 229 })
+    ).toBe(false);
+    expect(
+      shouldSubmitOnWebKeyPress({ key: 'Enter', shiftKey: false, isComposing: false, keyCode: 13 })
+    ).toBe(true);
+    expect(shouldSubmitOnWebKeyPress({})).toBe(false);
+    expect(shouldSubmitOnWebKeyPress({ key: '' })).toBe(false);
+  });
+
   it('formats relative time, truncates blank titles, and provides valid /ui starter prompts', () => {
     const now = Date.parse('2026-12-04T12:00:00Z');
     expect(formatRelativeTime('2026-12-04T11:59:30Z', now)).toBe('Vừa xong');

@@ -17,7 +17,7 @@ import { validateA2uiDocument } from '../a2ui/validate';
 import type { SurfaceTargetSelection } from '../hooks/useChatMessages';
 import { ChatMessage } from '../services/chatMessageApi';
 import { ChatSessionStatus } from '../services/chatSessionApi';
-import { color, elevation, font, radius, space } from '../theme/tokens';
+import { color, elevation, font, radius, space, webOnly } from '../theme/tokens';
 import {
   isNearBottom,
   resolveMessageVariant,
@@ -129,7 +129,7 @@ const MessageRow = memo(function MessageRow({
       <View
         style={[
           styles.surfaceCard,
-          elevation(isSelected ? 3 : 2),
+          elevation(isSelected ? 2 : 1),
           isSelected && styles.surfaceCardSelected,
         ]}
       >
@@ -140,9 +140,7 @@ const MessageRow = memo(function MessageRow({
             </View>
             <Text style={styles.surfaceHeaderTitle}>Giao diện</Text>
             {typeof msg.surfaceRevision === 'number' && (
-              <View style={styles.revPill}>
-                <Text style={styles.revPillText}>Bản {msg.surfaceRevision}</Text>
-              </View>
+              <Text style={styles.revText}>· v{msg.surfaceRevision}</Text>
             )}
           </View>
 
@@ -153,6 +151,7 @@ const MessageRow = memo(function MessageRow({
                 style={({ pressed }) => [
                   styles.modeChip,
                   isStateMode && styles.modeChipStateActive,
+                  webOnly({ cursor: 'pointer', userSelect: 'none' }),
                   pressed && styles.chipPressed,
                 ]}
                 onPress={() =>
@@ -173,6 +172,7 @@ const MessageRow = memo(function MessageRow({
                 style={({ pressed }) => [
                   styles.modeChip,
                   isEditMode && styles.modeChipEditActive,
+                  webOnly({ cursor: 'pointer', userSelect: 'none' }),
                   pressed && styles.chipPressed,
                 ]}
                 onPress={() =>
@@ -207,6 +207,7 @@ const MessageRow = memo(function MessageRow({
                   style={({ pressed }) => [
                     styles.nodeChip,
                     activeNode && styles.nodeChipActive,
+                    webOnly({ cursor: 'pointer', userSelect: 'none' }),
                     pressed && styles.chipPressed,
                   ]}
                   onPress={() =>
@@ -454,9 +455,9 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   listContent: {
-    paddingHorizontal: space.lg,
+    paddingHorizontal: space.md,
     paddingVertical: space.md,
-    gap: space.md,
+    gap: space.sm,
     flexGrow: 1,
   },
   userRow: {
@@ -464,16 +465,17 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   userBubble: {
-    maxWidth: '84%',
+    maxWidth: '82%',
     backgroundColor: color.primary,
     borderRadius: radius.lg,
     borderBottomRightRadius: 4,
-    paddingHorizontal: space.md,
-    paddingVertical: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   userText: {
     ...font.body,
     color: color.onPrimary,
+    ...webOnly({ overflowWrap: 'anywhere' }),
   },
   assistantRow: {
     flexDirection: 'row',
@@ -481,8 +483,8 @@ const styles = StyleSheet.create({
     gap: space.sm,
   },
   assistantAvatar: {
-    width: 28,
-    height: 28,
+    width: 24,
+    height: 24,
     borderRadius: radius.pill,
     backgroundColor: color.primarySoft,
     borderWidth: 1,
@@ -490,25 +492,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 2,
+    flexShrink: 0,
   },
   assistantAvatarText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
     color: color.primary,
   },
   assistantBubble: {
-    maxWidth: '84%',
+    maxWidth: '82%',
     backgroundColor: color.surface,
     borderWidth: 1,
     borderColor: color.border,
     borderRadius: radius.lg,
     borderBottomLeftRadius: 4,
-    paddingHorizontal: space.md,
-    paddingVertical: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   assistantText: {
     ...font.body,
     color: color.text,
+    ...webOnly({ overflowWrap: 'anywhere' }),
   },
   actionRow: {
     flexDirection: 'row',
@@ -522,7 +526,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.surfaceMuted,
     borderRadius: radius.pill,
     paddingHorizontal: space.md,
-    paddingVertical: 5,
+    paddingVertical: 4,
     maxWidth: '88%',
   },
   actionText: {
@@ -533,73 +537,75 @@ const styles = StyleSheet.create({
   actionRev: {
     ...font.caption,
     color: color.textSubtle,
+    fontVariant: ['tabular-nums'],
   },
   surfaceCard: {
     width: '100%',
+    minWidth: 0,
     backgroundColor: color.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1.5,
+    borderRadius: radius.md,
+    borderWidth: 1,
     borderColor: color.border,
-    padding: space.md,
-    gap: space.sm,
+    overflow: 'hidden',
   },
   surfaceCardSelected: {
     borderColor: color.primary,
   },
   surfaceHeader: {
+    minHeight: 36,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: space.sm,
+    paddingHorizontal: space.md,
+    paddingVertical: 5,
+    backgroundColor: color.surfaceSubtle,
+    borderBottomWidth: 1,
+    borderBottomColor: color.border,
   },
   surfaceTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.sm,
+    gap: 6,
   },
   surfaceIcon: {
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: radius.sm,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 4,
     backgroundColor: color.primarySoft,
     borderWidth: 1,
     borderColor: color.primaryBorder,
   },
   surfaceIconText: {
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '800',
     color: color.primary,
     letterSpacing: 0.4,
   },
   surfaceHeaderTitle: {
-    ...font.label,
+    ...font.caption,
     color: color.text,
+    fontWeight: '700',
   },
-  revPill: {
-    backgroundColor: color.surfaceMuted,
-    borderRadius: radius.pill,
-    paddingHorizontal: space.sm,
-    paddingVertical: 2,
-  },
-  revPillText: {
+  revText: {
     ...font.caption,
     fontSize: 11,
-    color: color.textMuted,
-    fontWeight: '600',
+    color: color.textSubtle,
+    fontVariant: ['tabular-nums'],
   },
   surfaceActions: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: color.surfaceMuted,
     borderRadius: radius.pill,
-    padding: 3,
-    gap: 3,
+    padding: 2,
+    gap: 2,
   },
   modeChip: {
     borderRadius: radius.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
   },
   modeChipStateActive: {
     backgroundColor: color.primary,
@@ -608,10 +614,10 @@ const styles = StyleSheet.create({
     backgroundColor: color.purple,
   },
   modeChipText: {
-    ...font.caption,
     fontSize: 11,
+    lineHeight: 15,
     color: color.textMuted,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   modeChipTextStateActive: {
     color: color.onPrimary,
@@ -620,29 +626,34 @@ const styles = StyleSheet.create({
     color: color.onPrimary,
   },
   nodeChipsScroll: {
-    maxHeight: 36,
+    flexGrow: 0,
+    maxHeight: 34,
+    borderBottomWidth: 1,
+    borderBottomColor: color.border,
+    backgroundColor: color.surfaceSubtle,
   },
   nodeChipsContent: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingVertical: 2,
+    gap: 5,
+    paddingHorizontal: space.md,
+    paddingVertical: 4,
   },
   nodeChip: {
     borderWidth: 1,
-    borderColor: color.borderStrong,
+    borderColor: color.border,
     borderRadius: radius.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    backgroundColor: color.surfaceSubtle,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    backgroundColor: color.surface,
   },
   nodeChipActive: {
     borderColor: color.purple,
     backgroundColor: color.purpleSoft,
   },
   nodeChipText: {
-    ...font.caption,
     fontSize: 11,
+    lineHeight: 15,
     color: color.textMuted,
   },
   nodeChipTextActive: {
@@ -650,24 +661,25 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   surfaceContent: {
-    marginTop: 2,
+    padding: space.md,
+    minWidth: 0,
   },
   emptyWrap: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: space.xxl,
+    paddingVertical: space.xl,
   },
   emptyCard: {
     width: '100%',
-    maxWidth: 420,
+    maxWidth: 400,
     backgroundColor: color.surface,
-    borderRadius: radius.lg,
+    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: color.border,
-    padding: space.xl,
+    padding: space.lg,
     alignItems: 'center',
-    gap: space.sm,
+    gap: 6,
   },
   emptyTitle: {
     ...font.heading,
@@ -678,7 +690,6 @@ const styles = StyleSheet.create({
     ...font.small,
     color: color.textMuted,
     textAlign: 'center',
-    lineHeight: 19,
   },
   codeSpan: {
     fontWeight: '700',
@@ -688,7 +699,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    paddingTop: space.xs,
+    paddingTop: 2,
   },
   typingPill: {
     flexDirection: 'row',
@@ -699,7 +710,7 @@ const styles = StyleSheet.create({
     borderColor: color.border,
     borderRadius: radius.pill,
     paddingHorizontal: space.md,
-    paddingVertical: 6,
+    paddingVertical: 5,
   },
   typingText: {
     ...font.caption,
@@ -707,14 +718,15 @@ const styles = StyleSheet.create({
   },
   jumpBtn: {
     position: 'absolute',
-    bottom: space.md,
+    bottom: space.sm,
     alignSelf: 'center',
     backgroundColor: color.surface,
     borderWidth: 1,
     borderColor: color.borderStrong,
     borderRadius: radius.pill,
     paddingHorizontal: space.md,
-    paddingVertical: 7,
+    paddingVertical: 5,
+    ...webOnly({ cursor: 'pointer', userSelect: 'none' }),
   },
   jumpBtnText: {
     ...font.caption,

@@ -10,7 +10,8 @@ import {
   View,
 } from 'react-native';
 import { ChatSession, UserDatabaseInfo } from '../services/chatSessionApi';
-import { color, elevation, font, hit, radius, space } from '../theme/tokens';
+import type { UiTemplateSummary } from '../services/templateApi';
+import { color, elevation, font, hit, radius, space, webOnly } from '../theme/tokens';
 import { formatRelativeTime, truncateTitle } from './uiLogic';
 
 interface SessionsPanelProps {
@@ -25,6 +26,11 @@ interface SessionsPanelProps {
   databases?: UserDatabaseInfo[];
   selectedDbKey?: string;
   onSelectDbKey?: (dbKey: string) => void;
+  templates?: UiTemplateSummary[];
+  activeTemplateId?: string | null;
+  onSelectTemplate?: (templateId: string) => void;
+  onTogglePinTemplate?: (template: UiTemplateSummary) => void;
+  onDeleteTemplate?: (templateId: string) => void;
   onCreateSession: (title: string) => Promise<ChatSession | null>;
   onSelectSession: (session: ChatSession) => void;
   onCloseSession: (sessionId: string) => Promise<ChatSession | null>;
@@ -44,6 +50,11 @@ export function SessionsPanel({
   databases = [],
   selectedDbKey = 'dev',
   onSelectDbKey,
+  templates = [],
+  activeTemplateId = null,
+  onSelectTemplate,
+  onTogglePinTemplate,
+  onDeleteTemplate,
   onCreateSession,
   onSelectSession,
   onCloseSession,
@@ -51,7 +62,9 @@ export function SessionsPanel({
   onDismiss,
 }: SessionsPanelProps) {
   const [titleInput, setTitleInput] = useState('');
+  const [inputFocused, setInputFocused] = useState(false);
   const isSheet = variant === 'sheet';
+  const availableDbs = databases.filter((db) => db.available);
 
   const handleCreate = useCallback(async () => {
     const created = await onCreateSession(titleInput);
@@ -82,8 +95,13 @@ export function SessionsPanel({
 
       return (
         <View style={[styles.row, isActive && styles.rowActive]}>
+          {isActive && <View style={styles.rowActiveBar} />}
           <Pressable
-            style={({ pressed }) => [styles.rowMain, pressed && styles.rowMainPressed]}
+            style={({ pressed }) => [
+              styles.rowMain,
+              webOnly({ cursor: 'pointer', userSelect: 'none' }),
+              pressed && styles.rowMainPressed,
+            ]}
             onPress={() => handleSelect(item)}
             accessibilityRole="button"
             accessibilityState={{ selected: isActive }}
@@ -95,9 +113,8 @@ export function SessionsPanel({
             <View style={styles.rowMetaRow}>
               <View style={[styles.metaDot, isOpen ? styles.metaDotOpen : styles.metaDotClosed]} />
               <Text style={styles.rowMeta} numberOfLines={1}>
-                {isOpen ? 'Đang mở' : 'Đã đóng'}
-                {item.dbKey && item.dbKey !== 'dev' ? ` · DB: ${item.dbKey}` : ''}
-                {timeLabel ? ` · ${timeLabel}` : ''}
+                {item.dbKey && item.dbKey !== 'dev' ? `${item.dbKey} · ` : ''}
+                {timeLabel || (isOpen ? 'Đang mở' : 'Đã đóng')}
               </Text>
             </View>
           </Pressable>
@@ -106,15 +123,17 @@ export function SessionsPanel({
             <Pressable
               style={({ pressed }) => [
                 styles.rowCloseBtn,
+                webOnly({ cursor: 'pointer', userSelect: 'none' }),
                 pressed && styles.rowCloseBtnPressed,
                 isClosing && styles.btnDisabled,
               ]}
               disabled={isClosing}
+              hitSlop={6}
               onPress={() => void onCloseSession(item.id)}
               accessibilityRole="button"
               accessibilityLabel={`Đóng phiên ${truncateTitle(item.title)}`}
             >
-              <Text style={styles.rowCloseText}>{isClosing ? '...' : 'Đóng'}</Text>
+              <Text style={styles.rowCloseText}>{isClosing ? '…' : '✕'}</Text>
             </Pressable>
           )}
         </View>
@@ -133,15 +152,20 @@ export function SessionsPanel({
 
       <View style={styles.header}>
         <View style={styles.headerTitleGroup}>
-          <Text style={styles.headerTitle}>Phiên trò chuyện</Text>
+          <Text style={styles.headerTitle}>Phiên</Text>
           <View style={styles.countBadge}>
             <Text style={styles.countBadgeText}>{sessions.length}</Text>
           </View>
         </View>
         <View style={styles.headerActions}>
           <Pressable
-            style={({ pressed }) => [styles.iconBtn, pressed && styles.iconBtnPressed]}
+            style={({ pressed }) => [
+              styles.iconBtn,
+              webOnly({ cursor: 'pointer', userSelect: 'none' }),
+              pressed && styles.iconBtnPressed,
+            ]}
             onPress={() => void onRefresh()}
+            hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel="Tải lại danh sách phiên"
           >
@@ -150,8 +174,13 @@ export function SessionsPanel({
           {isSheet && onDismiss && (
             <Pressable
               testID="sessions-close-modal-button"
-              style={({ pressed }) => [styles.dismissBtn, pressed && styles.iconBtnPressed]}
+              style={({ pressed }) => [
+                styles.dismissBtn,
+                webOnly({ cursor: 'pointer', userSelect: 'none' }),
+                pressed && styles.iconBtnPressed,
+              ]}
               onPress={onDismiss}
+              hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel="Đóng bảng phiên"
             >
@@ -162,67 +191,140 @@ export function SessionsPanel({
       </View>
 
       <View style={styles.createBox}>
-        {databases.filter((db) => db.available).length > 1 && onSelectDbKey && (
-          <View style={styles.dbSelectorWrap}>
-            <Text style={styles.dbSelectorLabel}>DB cho phiên mới:</Text>
-            <View style={styles.dbPillRow}>
-              {databases
-                .filter((db) => db.available)
-                .map((db) => {
-                  const selected = db.key === selectedDbKey;
-                  return (
-                    <Pressable
-                      key={db.key}
-                      testID={`db-pill-${db.key}`}
-                      style={({ pressed }) => [
-                        styles.dbPill,
-                        selected && styles.dbPillActive,
-                        pressed && styles.iconBtnPressed,
-                      ]}
-                      disabled={opening}
-                      onPress={() => onSelectDbKey(db.key)}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      accessibilityLabel={`Chọn database ${db.label}`}
-                    >
-                      <Text style={[styles.dbPillText, selected && styles.dbPillTextActive]}>
-                        {db.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-            </View>
+        <View style={styles.createRow}>
+          <View style={[styles.inputWrap, inputFocused && styles.inputWrapFocused]}>
+            <TextInput
+              style={[styles.input, webOnly({ outlineStyle: 'none' })]}
+              placeholder="Tên phiên mới..."
+              placeholderTextColor={color.textSubtle}
+              maxLength={120}
+              value={titleInput}
+              onChangeText={setTitleInput}
+              onFocus={() => setInputFocused(true)}
+              onBlur={() => setInputFocused(false)}
+              editable={!opening}
+              onSubmitEditing={() => void handleCreate()}
+              returnKeyType="done"
+            />
+          </View>
+          <Pressable
+            testID="open-chat-session-button"
+            style={({ pressed }) => [
+              styles.addBtn,
+              webOnly({ cursor: 'pointer', userSelect: 'none' }),
+              pressed && styles.primaryBtnPressed,
+              opening && styles.btnDisabled,
+            ]}
+            disabled={opening}
+            onPress={() => void handleCreate()}
+            accessibilityRole="button"
+            accessibilityLabel="Mở phiên chat"
+          >
+            <Text style={styles.addBtnText}>{opening ? '…' : '+'}</Text>
+          </Pressable>
+        </View>
+
+        {availableDbs.length > 1 && onSelectDbKey && (
+          <View style={styles.dbPillRow}>
+            <Text style={styles.dbPrefix}>DB</Text>
+            {availableDbs.map((db) => {
+              const selected = db.key === selectedDbKey;
+              return (
+                <Pressable
+                  key={db.key}
+                  testID={`db-pill-${db.key}`}
+                  style={({ pressed }) => [
+                    styles.dbPill,
+                    selected && styles.dbPillActive,
+                    webOnly({ cursor: 'pointer', userSelect: 'none' }),
+                    pressed && styles.iconBtnPressed,
+                  ]}
+                  disabled={opening}
+                  onPress={() => onSelectDbKey(db.key)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`Chọn database ${db.label}`}
+                >
+                  <Text style={[styles.dbPillText, selected && styles.dbPillTextActive]}>
+                    {db.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         )}
-        <TextInput
-          style={styles.input}
-          placeholder="Tên phiên mới (để trống = mặc định)"
-          placeholderTextColor={color.textSubtle}
-          maxLength={120}
-          value={titleInput}
-          onChangeText={setTitleInput}
-          editable={!opening}
-          onSubmitEditing={() => void handleCreate()}
-          returnKeyType="done"
-        />
-        <Pressable
-          testID="open-chat-session-button"
-          style={({ pressed }) => [
-            styles.primaryBtn,
-            pressed && styles.primaryBtnPressed,
-            opening && styles.btnDisabled,
-          ]}
-          disabled={opening}
-          onPress={() => void handleCreate()}
-          accessibilityRole="button"
-          accessibilityLabel="Mở phiên chat"
-        >
-          <Text style={styles.primaryBtnText}>
-            {opening ? 'Đang tạo phiên chat...' : 'Mở phiên chat'}
-          </Text>
-        </Pressable>
+
         {error && <Text style={styles.errText}>{error}</Text>}
       </View>
+
+      {templates.length > 0 && onSelectTemplate && (
+        <View style={styles.templatesBox}>
+          <Text style={styles.templatesHeading}>Mẫu đã lưu ({templates.length})</Text>
+          <View style={styles.templatesList}>
+            {templates.map((tpl) => {
+              const selected = tpl.id === activeTemplateId;
+              return (
+                <View key={tpl.id} style={[styles.tplRow, selected && styles.tplRowActive]}>
+                  <Pressable
+                    testID={`template-item-${tpl.id}`}
+                    style={({ pressed }) => [
+                      styles.tplMain,
+                      webOnly({ cursor: 'pointer', userSelect: 'none' }),
+                      pressed && styles.rowMainPressed,
+                    ]}
+                    onPress={() => {
+                      onSelectTemplate(tpl.id);
+                      if (isSheet) {
+                        onDismiss?.();
+                      }
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Mở mẫu ${tpl.name}`}
+                  >
+                    <Text style={[styles.tplName, selected && styles.tplNameActive]} numberOfLines={1}>
+                      {tpl.name}
+                    </Text>
+                  </Pressable>
+                  {onTogglePinTemplate && (
+                    <Pressable
+                      testID={`template-pin-${tpl.id}`}
+                      style={({ pressed }) => [
+                        styles.tplIconBtn,
+                        webOnly({ cursor: 'pointer', userSelect: 'none' }),
+                        pressed && styles.iconBtnPressed,
+                      ]}
+                      hitSlop={4}
+                      onPress={() => onTogglePinTemplate(tpl)}
+                      accessibilityRole="button"
+                      accessibilityLabel={tpl.pinned ? `Bỏ ghim ${tpl.name}` : `Ghim ${tpl.name}`}
+                    >
+                      <Text style={[styles.tplPinIcon, tpl.pinned && styles.tplPinIconActive]}>
+                        {tpl.pinned ? '★' : '☆'}
+                      </Text>
+                    </Pressable>
+                  )}
+                  {onDeleteTemplate && (
+                    <Pressable
+                      testID={`template-delete-${tpl.id}`}
+                      style={({ pressed }) => [
+                        styles.tplIconBtn,
+                        webOnly({ cursor: 'pointer', userSelect: 'none' }),
+                        pressed && styles.rowCloseBtnPressed,
+                      ]}
+                      hitSlop={4}
+                      onPress={() => onDeleteTemplate(tpl.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Xóa mẫu ${tpl.name}`}
+                    >
+                      <Text style={styles.rowCloseText}>✕</Text>
+                    </Pressable>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      )}
 
       <FlatList
         style={styles.list}
@@ -234,19 +336,19 @@ export function SessionsPanel({
         ListEmptyComponent={
           <View style={styles.emptyBox}>
             <Text style={styles.emptyText}>
-              {loadingList
-                ? 'Đang tải danh sách phiên...'
-                : 'Chưa có phiên nào. Nhấn "Mở phiên chat" để bắt đầu.'}
+              {loadingList ? 'Đang tải phiên...' : 'Chưa có phiên nào. Bấm + để tạo mới.'}
             </Text>
           </View>
         }
       />
 
-      <View style={styles.footer}>
-        <Text style={styles.apiText} numberOfLines={1} selectable>
-          API: {apiUrl}
-        </Text>
-      </View>
+      {__DEV__ && (
+        <View style={styles.footer}>
+          <Text style={styles.apiText} numberOfLines={1} selectable>
+            {apiUrl}
+          </Text>
+        </View>
+      )}
     </View>
   );
 
@@ -280,7 +382,7 @@ const styles = StyleSheet.create({
   },
   sheetKva: {
     width: '100%',
-    height: '84%',
+    height: '82%',
     justifyContent: 'flex-end',
   },
   panel: {
@@ -288,7 +390,7 @@ const styles = StyleSheet.create({
     minHeight: 0,
   },
   sidebarPanel: {
-    width: 300,
+    width: 260,
     flexShrink: 0,
     height: '100%',
     borderRightWidth: 1,
@@ -303,27 +405,28 @@ const styles = StyleSheet.create({
   grabberRow: {
     alignItems: 'center',
     paddingTop: space.sm,
-    paddingBottom: space.xs,
+    paddingBottom: 2,
   },
   grabber: {
-    width: 40,
+    width: 36,
     height: 4,
     borderRadius: radius.pill,
     backgroundColor: color.borderStrong,
   },
   header: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: space.lg,
-    paddingVertical: space.md,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
     borderBottomWidth: 1,
     borderBottomColor: color.border,
   },
   headerTitleGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.sm,
+    gap: 6,
   },
   headerTitle: {
     ...font.heading,
@@ -331,23 +434,25 @@ const styles = StyleSheet.create({
   },
   countBadge: {
     backgroundColor: color.surfaceMuted,
-    paddingHorizontal: space.sm,
-    paddingVertical: 2,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
     borderRadius: radius.pill,
   },
   countBadgeText: {
     ...font.caption,
+    fontSize: 11,
     color: color.textMuted,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.sm,
+    gap: space.xs,
   },
   iconBtn: {
     paddingHorizontal: space.sm,
-    paddingVertical: 6,
+    paddingVertical: 5,
     borderRadius: radius.sm,
   },
   iconBtnPressed: {
@@ -356,53 +461,68 @@ const styles = StyleSheet.create({
   refreshText: {
     ...font.caption,
     color: color.primary,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   dismissBtn: {
-    width: 32,
-    height: 32,
+    width: 30,
+    height: 30,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: color.surfaceMuted,
   },
   dismissText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
     color: color.textMuted,
   },
   createBox: {
-    padding: space.lg,
+    padding: space.md,
     borderBottomWidth: 1,
     borderBottomColor: color.border,
     gap: space.sm,
     backgroundColor: color.surfaceSubtle,
   },
-  input: {
-    minHeight: hit.min,
+  createRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  inputWrap: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: hit.control,
     borderWidth: 1,
     borderColor: color.borderStrong,
-    borderRadius: radius.md,
-    paddingHorizontal: space.md,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: color.text,
+    borderRadius: radius.sm,
     backgroundColor: color.surface,
+    justifyContent: 'center',
   },
-  primaryBtn: {
-    minHeight: hit.min,
-    borderRadius: radius.md,
+  inputWrapFocused: {
+    borderColor: color.primary,
+  },
+  input: {
+    paddingHorizontal: space.md,
+    paddingVertical: 6,
+    fontSize: 13,
+    lineHeight: 18,
+    color: color.text,
+  },
+  addBtn: {
+    width: hit.control,
+    height: hit.control,
+    borderRadius: radius.sm,
     backgroundColor: color.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: space.lg,
+    flexShrink: 0,
   },
   primaryBtnPressed: {
     backgroundColor: color.primaryPressed,
   },
-  primaryBtnText: {
-    ...font.label,
-    fontSize: 14,
+  addBtnText: {
+    fontSize: 18,
+    lineHeight: 20,
     color: color.onPrimary,
     fontWeight: '700',
   },
@@ -416,36 +536,46 @@ const styles = StyleSheet.create({
     minHeight: 0,
   },
   listContent: {
-    padding: space.md,
-    gap: space.sm,
+    padding: space.sm,
+    gap: 2,
     flexGrow: 1,
   },
   row: {
+    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: color.border,
-    backgroundColor: color.surface,
-    paddingHorizontal: space.md,
-    paddingVertical: space.sm,
-    gap: space.sm,
+    minHeight: 44,
+    borderRadius: radius.sm,
+    backgroundColor: 'transparent',
+    paddingLeft: space.md,
+    paddingRight: space.xs,
+    paddingVertical: 5,
+    gap: space.xs,
+    overflow: 'hidden',
   },
   rowActive: {
-    borderColor: color.primary,
     backgroundColor: color.primarySoft,
+  },
+  rowActiveBar: {
+    position: 'absolute',
+    left: 0,
+    top: 6,
+    bottom: 6,
+    width: 3,
+    borderRadius: radius.pill,
+    backgroundColor: color.primary,
   },
   rowMain: {
     flex: 1,
     minWidth: 0,
-    paddingVertical: 4,
+    paddingVertical: 2,
   },
   rowMainPressed: {
-    opacity: 0.75,
+    opacity: 0.72,
   },
   rowTitle: {
     ...font.label,
-    fontSize: 14,
+    fontSize: 13,
     color: color.text,
   },
   rowTitleActive: {
@@ -455,12 +585,12 @@ const styles = StyleSheet.create({
   rowMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 3,
+    gap: 5,
+    marginTop: 1,
   },
   metaDot: {
-    width: 6,
-    height: 6,
+    width: 5,
+    height: 5,
     borderRadius: radius.pill,
   },
   metaDotOpen: {
@@ -471,82 +601,142 @@ const styles = StyleSheet.create({
   },
   rowMeta: {
     ...font.caption,
+    fontSize: 11,
     color: color.textSubtle,
+    flexShrink: 1,
   },
   rowCloseBtn: {
-    minHeight: 34,
-    paddingHorizontal: space.md,
+    width: 28,
+    height: 28,
     borderRadius: radius.sm,
-    backgroundColor: color.dangerSoft,
-    borderWidth: 1,
-    borderColor: color.dangerBorder,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   rowCloseBtnPressed: {
-    opacity: 0.8,
+    backgroundColor: color.dangerSoft,
   },
   rowCloseText: {
-    ...font.caption,
-    color: color.danger,
+    fontSize: 12,
+    color: color.textSubtle,
     fontWeight: '700',
   },
   btnDisabled: {
-    opacity: 0.55,
+    opacity: 0.5,
   },
   emptyBox: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: space.xl,
+    padding: space.lg,
   },
   emptyText: {
-    ...font.small,
+    ...font.caption,
     color: color.textSubtle,
     textAlign: 'center',
   },
   footer: {
     borderTopWidth: 1,
     borderTopColor: color.border,
-    paddingHorizontal: space.lg,
-    paddingVertical: space.sm,
+    paddingHorizontal: space.md,
+    paddingVertical: 5,
     backgroundColor: color.surfaceSubtle,
   },
   apiText: {
-    ...font.caption,
+    fontSize: 10,
+    lineHeight: 14,
     color: color.textSubtle,
-  },
-  dbSelectorWrap: {
-    gap: 6,
-  },
-  dbSelectorLabel: {
-    ...font.caption,
-    color: color.textSubtle,
-    fontWeight: '600',
   },
   dbPillRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
+    alignItems: 'center',
+    gap: 4,
+  },
+  dbPrefix: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: color.textSubtle,
+    marginRight: 2,
   },
   dbPill: {
-    paddingHorizontal: space.sm,
-    paddingVertical: 5,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: color.border,
-    backgroundColor: color.surfaceSubtle,
+    backgroundColor: color.surface,
   },
   dbPillActive: {
     backgroundColor: color.primarySoft,
     borderColor: color.primary,
   },
   dbPillText: {
-    ...font.caption,
-    color: color.text,
+    fontSize: 11,
+    lineHeight: 15,
+    color: color.textMuted,
+    fontWeight: '500',
   },
   dbPillTextActive: {
     color: color.primary,
     fontWeight: '700',
+  },
+  templatesBox: {
+    paddingHorizontal: space.sm,
+    paddingVertical: space.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: color.border,
+    backgroundColor: color.surfaceSubtle,
+    gap: 4,
+  },
+  templatesHeading: {
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '700',
+    color: color.textSubtle,
+    paddingHorizontal: 4,
+  },
+  templatesList: {
+    gap: 2,
+  },
+  tplRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 32,
+    borderRadius: radius.sm,
+    paddingLeft: space.sm,
+    paddingRight: 2,
+    gap: 2,
+  },
+  tplRowActive: {
+    backgroundColor: color.primarySoft,
+  },
+  tplMain: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 4,
+  },
+  tplName: {
+    ...font.caption,
+    color: color.text,
+    fontWeight: '600',
+  },
+  tplNameActive: {
+    color: color.primaryPressed,
+    fontWeight: '700',
+  },
+  tplIconBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tplPinIcon: {
+    fontSize: 13,
+    color: color.textSubtle,
+  },
+  tplPinIconActive: {
+    color: color.warning,
   },
 });

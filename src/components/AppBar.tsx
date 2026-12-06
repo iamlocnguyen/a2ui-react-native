@@ -1,6 +1,6 @@
 import { Platform, Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { ChatSession } from '../services/chatSessionApi';
-import { color, elevation, font, radius, space } from '../theme/tokens';
+import { color, font, hit, radius, space, webOnly } from '../theme/tokens';
 import { truncateTitle } from './uiLogic';
 
 interface AppBarProps {
@@ -8,6 +8,9 @@ interface AppBarProps {
   sessionCount: number;
   isWide: boolean;
   closing: boolean;
+  hasTemplates?: boolean;
+  viewMode?: 'chat' | 'form';
+  onSwitchViewMode?: (mode: 'chat' | 'form') => void;
   onOpenSessions: () => void;
   onCloseActiveSession: () => void;
 }
@@ -17,6 +20,9 @@ export function AppBar({
   sessionCount,
   isWide,
   closing,
+  hasTemplates = false,
+  viewMode = 'chat',
+  onSwitchViewMode,
   onOpenSessions,
   onCloseActiveSession,
 }: AppBarProps) {
@@ -24,7 +30,7 @@ export function AppBar({
   const title = activeSession ? truncateTitle(activeSession.title) : 'A2UI Workspace';
 
   return (
-    <View style={[styles.wrapper, elevation(1)]}>
+    <View style={styles.wrapper}>
       <View style={styles.bar}>
         <View style={styles.left}>
           <View style={styles.brandBadge}>
@@ -37,9 +43,12 @@ export function AppBar({
             {activeSession ? (
               <View style={styles.statusRow}>
                 <View style={[styles.statusDot, isOpen ? styles.dotOpen : styles.dotClosed]} />
-                <Text style={[styles.statusLabel, isOpen ? styles.labelOpen : styles.labelClosed]}>
+                <Text
+                  style={[styles.statusLabel, isOpen ? styles.labelOpen : styles.labelClosed]}
+                  numberOfLines={1}
+                >
                   {isOpen ? 'Đang mở' : 'Đã đóng'}
-                  {activeSession.dbKey ? ` · DB: ${activeSession.dbKey}` : ''}
+                  {activeSession.dbKey ? ` · ${activeSession.dbKey}` : ''}
                 </Text>
               </View>
             ) : (
@@ -51,27 +60,70 @@ export function AppBar({
         </View>
 
         <View style={styles.actions}>
-          {isOpen && (
+          {hasTemplates && onSwitchViewMode && (
+            <View style={styles.viewToggle} accessibilityRole="radiogroup" accessibilityLabel="Chế độ hiển thị">
+              <Pressable
+                testID="appbar-view-form"
+                style={({ pressed }) => [
+                  styles.viewPill,
+                  viewMode === 'form' && styles.viewPillActive,
+                  webOnly({ cursor: 'pointer', userSelect: 'none' }),
+                  pressed && styles.pillDisabled,
+                ]}
+                onPress={() => onSwitchViewMode('form')}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: viewMode === 'form' }}
+              >
+                <Text style={[styles.viewPillText, viewMode === 'form' && styles.viewPillTextActive]}>
+                  Form
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="appbar-view-chat"
+                style={({ pressed }) => [
+                  styles.viewPill,
+                  viewMode === 'chat' && styles.viewPillActive,
+                  webOnly({ cursor: 'pointer', userSelect: 'none' }),
+                  pressed && styles.pillDisabled,
+                ]}
+                onPress={() => onSwitchViewMode('chat')}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: viewMode === 'chat' }}
+              >
+                <Text style={[styles.viewPillText, viewMode === 'chat' && styles.viewPillTextActive]}>
+                  Chat
+                </Text>
+              </Pressable>
+            </View>
+          )}
+          {isOpen && viewMode === 'chat' && (
             <Pressable
               testID="header-close-session-button"
               style={({ pressed }) => [
-                styles.closePill,
-                pressed && styles.pillPressed,
+                styles.closeGhostBtn,
+                webOnly({ cursor: 'pointer', userSelect: 'none' }),
+                pressed && styles.closeGhostPressed,
                 closing && styles.pillDisabled,
               ]}
               disabled={closing}
               onPress={onCloseActiveSession}
+              hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel="Đóng phiên hiện tại"
             >
-              <Text style={styles.closePillText}>{closing ? 'Đang đóng...' : 'Đóng phiên'}</Text>
+              <Text style={styles.closeGhostText}>{closing ? 'Đang đóng...' : 'Đóng phiên'}</Text>
             </Pressable>
           )}
           {!isWide && (
             <Pressable
               testID="sessions-open-button"
-              style={({ pressed }) => [styles.sessionsBtn, pressed && styles.sessionsBtnPressed]}
+              style={({ pressed }) => [
+                styles.sessionsBtn,
+                webOnly({ cursor: 'pointer', userSelect: 'none' }),
+                pressed && styles.sessionsBtnPressed,
+              ]}
               onPress={onOpenSessions}
+              hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel="Mở danh sách phiên trò chuyện"
             >
@@ -95,9 +147,9 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   bar: {
-    minHeight: 56,
+    minHeight: 48,
     paddingHorizontal: space.lg,
-    paddingVertical: space.sm,
+    paddingVertical: 6,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -111,18 +163,19 @@ const styles = StyleSheet.create({
     gap: space.md,
   },
   brandBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.md,
+    width: 28,
+    height: 28,
+    borderRadius: radius.sm,
     backgroundColor: color.primary,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   brandText: {
     color: color.onPrimary,
-    fontSize: 13,
+    fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   titleBlock: {
     flex: 1,
@@ -140,11 +193,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    marginTop: 1,
   },
   statusDot: {
-    width: 7,
-    height: 7,
+    width: 6,
+    height: 6,
     borderRadius: radius.pill,
   },
   dotOpen: {
@@ -155,6 +207,7 @@ const styles = StyleSheet.create({
   },
   statusLabel: {
     ...font.caption,
+    flexShrink: 1,
   },
   labelOpen: {
     color: color.success,
@@ -166,27 +219,58 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
+    flexShrink: 0,
   },
-  closePill: {
-    paddingHorizontal: space.md,
-    paddingVertical: 7,
+  viewToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: color.surfaceMuted,
     borderRadius: radius.pill,
-    backgroundColor: color.dangerSoft,
-    borderWidth: 1,
-    borderColor: color.dangerBorder,
+    padding: 2,
+    gap: 2,
   },
-  closePillText: {
+  viewPill: {
+    borderRadius: radius.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  viewPillActive: {
+    backgroundColor: color.primary,
+  },
+  viewPillText: {
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '700',
+    color: color.textMuted,
+  },
+  viewPillTextActive: {
+    color: color.onPrimary,
+  },
+  closeGhostBtn: {
+    minHeight: hit.webMin,
+    paddingHorizontal: space.md,
+    borderRadius: radius.sm,
+    backgroundColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeGhostPressed: {
+    backgroundColor: color.dangerSoft,
+  },
+  closeGhostText: {
     ...font.caption,
     color: color.danger,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   sessionsBtn: {
+    minHeight: hit.webMin,
     paddingHorizontal: space.md,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
+    borderRadius: radius.sm,
     backgroundColor: color.surfaceMuted,
     borderWidth: 1,
-    borderColor: color.borderStrong,
+    borderColor: color.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sessionsBtnPressed: {
     backgroundColor: color.border,
@@ -194,10 +278,7 @@ const styles = StyleSheet.create({
   sessionsBtnText: {
     ...font.caption,
     color: color.text,
-    fontWeight: '700',
-  },
-  pillPressed: {
-    opacity: 0.8,
+    fontWeight: '600',
   },
   pillDisabled: {
     opacity: 0.5,

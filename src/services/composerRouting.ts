@@ -43,9 +43,27 @@ export interface ComposerPresentation {
   sendLabel: string;
 }
 
+const SAVE_COMMAND_RE = /^\/save(?:\s+([\s\S]*))?$/i;
 const CHAT_COMMAND_RE = /^\/chat(?:\s|$)/i;
 const SQL_COMMAND_RE = /^\/sql(?:\s|$)/i;
 const SQL_STATEMENT_RE = /^(?:select|with)(?:\s|\()/i;
+
+export type SaveCommandParseResult =
+  | { isSave: true; name?: string }
+  | { isSave: false };
+
+/**
+ * Detects a `/save` or `/save <template name>` command without matching `/saved` or `/savex`.
+ */
+export function parseSaveCommand(rawContent: string): SaveCommandParseResult {
+  const trimmed = validateMessageContent(rawContent);
+  const match = SAVE_COMMAND_RE.exec(trimmed);
+  if (!match) {
+    return { isSave: false };
+  }
+  const arg = match[1]?.trim();
+  return arg && arg.length > 0 ? { isSave: true, name: arg } : { isSave: true };
+}
 
 /**
  * Resolves which backend flow a composer input should trigger.
