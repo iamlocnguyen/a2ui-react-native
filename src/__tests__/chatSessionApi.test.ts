@@ -2,6 +2,7 @@ import {
   closeChatSession,
   isChatSession,
   listChatSessions,
+  listDatabases,
   openChatSession,
 } from '../services/chatSessionApi';
 import { HttpError } from '../services/http';
@@ -148,5 +149,43 @@ describe('chatSessionApi', () => {
     jest.advanceTimersByTime(250);
     await expect(promise).rejects.toThrow('timed out after 250ms');
     expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('supports dbKey on openChatSession, validates dbKey, and lists databases safely (S1/S2/S11)', async () => {
+    const fetchSpy = jest.fn();
+    globalThis.fetch = fetchSpy;
+
+    await expect(openChatSession({ dbKey: 'Invalid-Key!' })).rejects.toThrow('dbKey');
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    globalThis.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 201,
+      json: async () => ({
+        id: VALID_ID,
+        title: 'Retail',
+        status: 'OPEN',
+        createdAt: '2026-12-06T10:00:00Z',
+        updatedAt: '2026-12-06T10:00:00Z',
+        closedAt: null,
+        dbKey: 'retail',
+      }),
+    } as Response);
+
+    const created = await openChatSession({ title: 'Retail', dbKey: 'retail' });
+    expect(created.dbKey).toBe('retail');
+
+    globalThis.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => [
+        { key: 'dev', label: 'Default', description: 'dev', tableName: '', available: true },
+        { key: 'retail', label: 'User 1 · Retail', description: 'retail_orders', tableName: 'retail_orders', available: true },
+      ],
+    } as Response);
+
+    const dbs = await listDatabases();
+    expect(dbs).toHaveLength(2);
+    expect(dbs[1].key).toBe('retail');
   });
 });

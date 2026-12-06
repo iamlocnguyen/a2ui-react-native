@@ -9,10 +9,20 @@ export interface ChatSession {
   createdAt: string;
   updatedAt: string;
   closedAt: string | null;
+  dbKey?: string;
+}
+
+export interface UserDatabaseInfo {
+  key: string;
+  label: string;
+  description: string;
+  tableName: string;
+  available: boolean;
 }
 
 export interface OpenChatSessionOptions {
   title?: string;
+  dbKey?: string;
   idempotencyKey?: string;
   baseUrl?: string;
   timeoutMs?: number;
@@ -34,6 +44,23 @@ export interface CloseChatSessionOptions {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DB_KEY_RE = /^[a-z][a-z0-9_]{1,31}$/;
+
+export function isUserDatabaseInfo(value: unknown): value is UserDatabaseInfo {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const obj = value as Record<string, unknown>;
+  return (
+    typeof obj.key === 'string' &&
+    DB_KEY_RE.test(obj.key) &&
+    typeof obj.label === 'string' &&
+    obj.label.length > 0 &&
+    typeof obj.description === 'string' &&
+    typeof obj.tableName === 'string' &&
+    typeof obj.available === 'boolean'
+  );
+}
 
 export function isChatSession(value: unknown): value is ChatSession {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -71,7 +98,17 @@ export async function openChatSession(
     throw new Error('Session title must be at most 120 characters.');
   }
 
-  const payload = trimmedTitle !== undefined ? { title: trimmedTitle } : {};
+  const payload: Record<string, string> = {};
+  if (trimmedTitle !== undefined) {
+    payload.title = trimmedTitle;
+  }
+  if (options.dbKey !== undefined) {
+    const trimmedDbKey = options.dbKey.trim();
+    if (!DB_KEY_RE.test(trimmedDbKey)) {
+      throw new Error('Invalid dbKey: expected 2-32 lowercase alphanumeric/underscore chars.');
+    }
+    payload.dbKey = trimmedDbKey;
+  }
   const { data } = await requestJson('/api/chat-sessions', {
     method: 'POST',
     headers,
@@ -87,6 +124,7 @@ export async function openChatSession(
   return {
     ...data,
     closedAt: data.closedAt ?? null,
+    ...(typeof data.dbKey === 'string' ? { dbKey: data.dbKey } : {}),
   };
 }
 
@@ -144,5 +182,22 @@ export async function closeChatSession(
   return {
     ...data,
     closedAt: data.closedAt ?? null,
+    ...(typeof data.dbKey === 'string' ? { dbKey: data.dbKey } : {}),
   };
+}
+
+export async function listDatabases(
+  options: { baseUrl?: string; timeoutMs?: number; signal?: AbortSignal } = {}
+): Promise<UserDatabaseInfo[]> {
+  const { data } = await requestJson('/api/a2ui/databases', {
+    method: 'GET',
+    baseUrl: options.baseUrl,
+    timeoutMs: options.timeoutMs ?? 6000,
+    signal: options.signal,
+  });
+
+  if (!Array.isArray(data)) {
+    throw new Error('Backend returned an invalid databases list.');
+  }
+  return data.filter(isUserDatabaseInfo);
 }

@@ -9,7 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { ChatSession } from '../services/chatSessionApi';
+import { ChatSession, UserDatabaseInfo } from '../services/chatSessionApi';
 import { color, elevation, font, hit, radius, space } from '../theme/tokens';
 import { formatRelativeTime, truncateTitle } from './uiLogic';
 
@@ -22,6 +22,9 @@ interface SessionsPanelProps {
   closingId: string | null;
   error: string | null;
   apiUrl: string;
+  databases?: UserDatabaseInfo[];
+  selectedDbKey?: string;
+  onSelectDbKey?: (dbKey: string) => void;
   onCreateSession: (title: string) => Promise<ChatSession | null>;
   onSelectSession: (session: ChatSession) => void;
   onCloseSession: (sessionId: string) => Promise<ChatSession | null>;
@@ -38,6 +41,9 @@ export function SessionsPanel({
   closingId,
   error,
   apiUrl,
+  databases = [],
+  selectedDbKey = 'dev',
+  onSelectDbKey,
   onCreateSession,
   onSelectSession,
   onCloseSession,
@@ -90,6 +96,7 @@ export function SessionsPanel({
               <View style={[styles.metaDot, isOpen ? styles.metaDotOpen : styles.metaDotClosed]} />
               <Text style={styles.rowMeta} numberOfLines={1}>
                 {isOpen ? 'Đang mở' : 'Đã đóng'}
+                {item.dbKey && item.dbKey !== 'dev' ? ` · DB: ${item.dbKey}` : ''}
                 {timeLabel ? ` · ${timeLabel}` : ''}
               </Text>
             </View>
@@ -155,6 +162,38 @@ export function SessionsPanel({
       </View>
 
       <View style={styles.createBox}>
+        {databases.filter((db) => db.available).length > 1 && onSelectDbKey && (
+          <View style={styles.dbSelectorWrap}>
+            <Text style={styles.dbSelectorLabel}>User / Database:</Text>
+            <View style={styles.dbPillRow}>
+              {databases
+                .filter((db) => db.available)
+                .map((db) => {
+                  const selected = db.key === selectedDbKey;
+                  return (
+                    <Pressable
+                      key={db.key}
+                      testID={`db-pill-${db.key}`}
+                      style={({ pressed }) => [
+                        styles.dbPill,
+                        selected && styles.dbPillActive,
+                        pressed && styles.iconBtnPressed,
+                      ]}
+                      disabled={opening}
+                      onPress={() => onSelectDbKey(db.key)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`Chọn database ${db.label}`}
+                    >
+                      <Text style={[styles.dbPillText, selected && styles.dbPillTextActive]}>
+                        {db.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+            </View>
+          </View>
+        )}
         <TextInput
           style={styles.input}
           placeholder="Tên phiên mới (để trống = mặc định)"
@@ -476,5 +515,38 @@ const styles = StyleSheet.create({
   apiText: {
     ...font.caption,
     color: color.textSubtle,
+  },
+  dbSelectorWrap: {
+    gap: 6,
+  },
+  dbSelectorLabel: {
+    ...font.caption,
+    color: color.textSubtle,
+    fontWeight: '600',
+  },
+  dbPillRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  dbPill: {
+    paddingHorizontal: space.sm,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: color.border,
+    backgroundColor: color.surfaceSubtle,
+  },
+  dbPillActive: {
+    backgroundColor: color.primarySoft,
+    borderColor: color.primary,
+  },
+  dbPillText: {
+    ...font.caption,
+    color: color.text,
+  },
+  dbPillTextActive: {
+    color: color.primary,
+    fontWeight: '700',
   },
 });

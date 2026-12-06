@@ -2,8 +2,10 @@ import { randomUUID } from 'expo-crypto';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChatSession,
+  UserDatabaseInfo,
   closeChatSession,
   listChatSessions,
+  listDatabases,
   openChatSession,
 } from '../services/chatSessionApi';
 import { HttpError, RequestCancelledError } from '../services/http';
@@ -11,6 +13,8 @@ import { HttpError, RequestCancelledError } from '../services/http';
 export function useChatSessions() {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSession, setActiveSession] = useState<ChatSession | null>(null);
+  const [databases, setDatabases] = useState<UserDatabaseInfo[]>([]);
+  const [selectedDbKey, setSelectedDbKeyState] = useState<string>('dev');
   const [loadingList, setLoadingList] = useState(true);
   const [opening, setOpening] = useState(false);
   const [closingId, setClosingId] = useState<string | null>(null);
@@ -29,6 +33,26 @@ export function useChatSessions() {
       activeControllersRef.current.delete(controller);
     };
   }, []);
+
+  const setSelectedDbKey = useCallback((dbKey: string) => {
+    pendingIdempotencyKeyRef.current = null;
+    setSelectedDbKeyState(dbKey);
+  }, []);
+
+  const refreshDatabases = useCallback(async () => {
+    const controller = new AbortController();
+    const untrack = trackController(controller);
+    try {
+      const list = await listDatabases({ signal: controller.signal });
+      if (mountedRef.current) {
+        setDatabases(list);
+      }
+    } catch {
+      // Non-fatal: falls back to default 'dev' database
+    } finally {
+      untrack();
+    }
+  }, [trackController]);
 
   const refreshSessions = useCallback(async () => {
     const seq = ++listSeqRef.current;
@@ -77,6 +101,7 @@ export function useChatSessions() {
         const trimmed = rawTitle?.trim();
         const created = await openChatSession({
           title: trimmed && trimmed.length > 0 ? trimmed : undefined,
+          dbKey: selectedDbKey,
           idempotencyKey,
           signal: controller.signal,
         });
@@ -104,7 +129,7 @@ export function useChatSessions() {
         }
       }
     },
-    [trackController]
+    [selectedDbKey, trackController]
   );
 
   const closeSession = useCallback(
@@ -162,6 +187,16 @@ export function useChatSessions() {
     const controllers = activeControllersRef.current;
     controllers.add(controller);
 
+    void listDatabases({ signal: controller.signal })
+      .then((dbs) => {
+        if (mountedRef.current) {
+          setDatabases(dbs);
+        }
+      })
+      .catch(() => {
+        // Non-fatal: default 'dev' remains active
+      });
+
     void listChatSessions({ page: 0, size: 20, signal: controller.signal })
       .then((list) => {
         if (mountedRef.current && seq === listSeqRef.current) {
@@ -191,6 +226,9 @@ export function useChatSessions() {
     sessions,
     activeSession,
     setActiveSession,
+    databases,
+    selectedDbKey,
+    setSelectedDbKey,
     loadingList,
     opening,
     closingId,
@@ -199,5 +237,6 @@ export function useChatSessions() {
     closeSession,
     markSessionClosed,
     refreshSessions,
+    refreshDatabases,
   };
 }

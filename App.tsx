@@ -34,6 +34,9 @@ export default function App() {
     sessions,
     activeSession,
     setActiveSession,
+    databases,
+    selectedDbKey,
+    setSelectedDbKey,
     loadingList,
     opening,
     closingId,
@@ -108,6 +111,9 @@ export default function App() {
             closingId={closingId}
             error={sessionError}
             apiUrl={configuredUrl}
+            databases={databases}
+            selectedDbKey={selectedDbKey}
+            onSelectDbKey={setSelectedDbKey}
             onCreateSession={openSession}
             onSelectSession={setActiveSession}
             onCloseSession={closeSession}
@@ -272,6 +278,9 @@ export default function App() {
             closingId={closingId}
             error={sessionError}
             apiUrl={configuredUrl}
+            databases={databases}
+            selectedDbKey={selectedDbKey}
+            onSelectDbKey={setSelectedDbKey}
             onCreateSession={openSession}
             onSelectSession={setActiveSession}
             onCloseSession={closeSession}
