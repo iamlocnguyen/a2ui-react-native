@@ -124,6 +124,8 @@ export interface A2uiSpacerNode extends A2uiBaseNode {
   size?: A2uiSpacerSize;
 }
 
+export type A2uiTableLayout = 'table' | 'cards';
+
 export interface A2uiTableNode extends A2uiBaseNode {
   type: 'Table';
   columns: A2uiTableColumn[];
@@ -131,6 +133,60 @@ export interface A2uiTableNode extends A2uiBaseNode {
   truncated?: boolean;
   hiddenCols?: number;
   elapsedMs?: number;
+  layout?: A2uiTableLayout;
+}
+
+export type A2uiExtendedTone = 'neutral' | 'success' | 'warning' | 'danger';
+
+export interface A2uiMetricNode extends A2uiBaseNode {
+  type: 'Metric';
+  label: string;
+  value?: string;
+  delta?: string;
+  tone?: A2uiExtendedTone;
+  bind?: string;
+}
+
+export interface A2uiProgressNode extends A2uiBaseNode {
+  type: 'Progress';
+  label?: string;
+  value: number;
+  max?: number;
+  tone?: A2uiExtendedTone;
+}
+
+export type A2uiBarChartItem = [string, number];
+
+export interface A2uiBarChartNode extends A2uiBaseNode {
+  type: 'BarChart';
+  label?: string;
+  items: A2uiBarChartItem[];
+  tone?: A2uiExtendedTone;
+}
+
+export interface A2uiAlertNode extends A2uiBaseNode {
+  type: 'Alert';
+  label?: string;
+  text: string;
+  tone?: A2uiExtendedTone;
+}
+
+export interface A2uiTabsNode extends A2uiBaseNode {
+  type: 'Tabs';
+  id: string;
+  options: string[];
+  value?: string;
+  stateKey?: string;
+}
+
+export interface A2uiRatingNode extends A2uiBaseNode {
+  type: 'Rating';
+  id: string;
+  label?: string;
+  value?: number;
+  max?: number;
+  readOnly?: boolean;
+  stateKey?: string;
 }
 
 export type A2uiNode =
@@ -146,6 +202,12 @@ export type A2uiNode =
   | A2uiBadgeNode
   | A2uiSpacerNode
   | A2uiTableNode
+  | A2uiMetricNode
+  | A2uiProgressNode
+  | A2uiBarChartNode
+  | A2uiAlertNode
+  | A2uiTabsNode
+  | A2uiRatingNode
   | A2uiBaseNode;
 
 export interface A2uiDocument {

@@ -39,6 +39,7 @@ export function AppBar({
                 <View style={[styles.statusDot, isOpen ? styles.dotOpen : styles.dotClosed]} />
                 <Text style={[styles.statusLabel, isOpen ? styles.labelOpen : styles.labelClosed]}>
                   {isOpen ? 'Đang mở' : 'Đã đóng'}
+                  {activeSession.dbKey ? ` · DB: ${activeSession.dbKey}` : ''}
                 </Text>
               </View>
             ) : (

@@ -305,24 +305,22 @@ export function useChatMessages({ activeSession, onSessionClosed }: UseChatMessa
 
   const applyEnvelopeOrResync = useCallback(
     async (targetSessionId: string, envelope: A2uiPatchEnvelope) => {
-      let appliedOk = true;
-      setState((prev) => {
-        const nextItems = prev.items.map((item) => {
-          if (item.id !== envelope.surfaceMessageId) {
-            return item;
-          }
-          const patched = applyPatchEnvelopeToMessage(item, envelope, registry);
-          if (!patched) {
-            appliedOk = false;
-            return item;
-          }
-          return patched;
-        });
-        return { ...prev, items: nextItems };
-      });
-      if (!appliedOk) {
+      const targetItem = itemsRef.current.find((item) => item.id === envelope.surfaceMessageId);
+      const prePatched = targetItem
+        ? applyPatchEnvelopeToMessage(targetItem, envelope, registry)
+        : null;
+      if (!prePatched) {
         await resyncSurface(targetSessionId, envelope.surfaceMessageId);
+        return;
       }
+      setState((prev) => ({
+        ...prev,
+        items: prev.items.map((item) =>
+          item.id === envelope.surfaceMessageId
+            ? applyPatchEnvelopeToMessage(item, envelope, registry) ?? prePatched
+            : item
+        ),
+      }));
     },
     [registry, resyncSurface]
   );

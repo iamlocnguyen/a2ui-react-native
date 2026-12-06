@@ -1,5 +1,6 @@
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { color, font, radius, space } from '../theme/tokens';
+import { extendedPrimitiveComponents } from './extendedPrimitives';
 import { createA2uiRegistry } from './registry';
 import type {
   A2uiComponentDefinition,
@@ -130,6 +131,13 @@ export const sqlTableComponent: A2uiComponentDefinition = {
     tr: 'truncated',
     hc: 'hiddenCols',
     ms: 'elapsedMs',
+    ly: 'layout',
+  },
+  enumAliases: {
+    layout: {
+      t: 'table',
+      c: 'cards',
+    },
   },
   validate: (raw, _depth, state): A2uiTableNode => {
     const id = readOptionalId(raw, state.usedIds);
@@ -145,6 +153,14 @@ export const sqlTableComponent: A2uiComponentDefinition = {
             })();
     const hiddenCols = readNonNegInt(raw.hiddenCols, 1000, 0);
     const elapsedMs = readNonNegInt(raw.elapsedMs, 600000, 0);
+    const layout =
+      raw.layout === undefined || raw.layout === null
+        ? 'table'
+        : raw.layout === 'table' || raw.layout === 'cards'
+          ? raw.layout
+          : (() => {
+              throw new Error('Invalid Table layout');
+            })();
 
     return {
       type: 'Table',
@@ -154,6 +170,7 @@ export const sqlTableComponent: A2uiComponentDefinition = {
       truncated,
       hiddenCols,
       elapsedMs,
+      layout,
     };
   },
   render: (node, _ctx, key) => {
@@ -162,9 +179,49 @@ export const sqlTableComponent: A2uiComponentDefinition = {
     const rows = tbl.rows;
     const truncated = Boolean(tbl.truncated);
     const hiddenCols = tbl.hiddenCols ?? 0;
+    const isCards = tbl.layout === 'cards';
 
     return (
       <View key={key} style={styles.wrapper}>
+        {isCards ? (
+          <View style={styles.cardsContainer}>
+            {rows.length === 0 ? (
+              <View style={styles.emptyRow}>
+                <Text style={styles.emptyText}>Không có dữ liệu (0 hàng)</Text>
+              </View>
+            ) : (
+              rows.map((row, rowIdx) => (
+                <View key={rowIdx} style={styles.rowCard}>
+                  {row.map((cell, colIdx) => {
+                    const colName = cols[colIdx]?.[0] ?? `col_${colIdx + 1}`;
+                    const hint = cols[colIdx]?.[1] ?? 's';
+                    const isNull = cell === null;
+                    const isBool = typeof cell === 'boolean';
+                    const isNumeric = hint === 'n' && !isNull;
+                    return (
+                      <View key={colIdx} style={styles.cardFieldRow}>
+                        <Text style={styles.cardFieldLabel} numberOfLines={1}>
+                          {colName}
+                        </Text>
+                        <Text
+                          selectable
+                          style={[
+                            styles.cardFieldValue,
+                            isNumeric && styles.numericText,
+                            isNull && styles.nullText,
+                            isBool && (cell ? styles.boolTrue : styles.boolFalse),
+                          ]}
+                        >
+                          {formatCellText(cell)}
+                        </Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              ))
+            )}
+          </View>
+        ) : (
         <ScrollView horizontal showsHorizontalScrollIndicator>
           <View style={styles.table}>
             <View style={styles.headerRow}>
@@ -222,6 +279,7 @@ export const sqlTableComponent: A2uiComponentDefinition = {
             )}
           </View>
         </ScrollView>
+        )}
 
         {(truncated || hiddenCols > 0) && (
           <View style={styles.footerNotice}>
@@ -236,7 +294,10 @@ export const sqlTableComponent: A2uiComponentDefinition = {
   },
 };
 
-export const appA2uiRegistry: A2uiRegistry = createA2uiRegistry([sqlTableComponent]);
+export const appA2uiRegistry: A2uiRegistry = createA2uiRegistry([
+  sqlTableComponent,
+  ...extendedPrimitiveComponents,
+]);
 
 const styles = StyleSheet.create({
   wrapper: {
@@ -324,5 +385,39 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: color.warning,
     fontWeight: '600',
+  },
+  cardsContainer: {
+    padding: space.sm,
+    gap: space.sm,
+    backgroundColor: color.surfaceSubtle,
+  },
+  rowCard: {
+    backgroundColor: color.surface,
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: radius.sm,
+    padding: space.md,
+    gap: 6,
+  },
+  cardFieldRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: space.md,
+  },
+  cardFieldLabel: {
+    ...font.caption,
+    color: color.textMuted,
+    fontWeight: '600',
+    flexShrink: 0,
+    maxWidth: '42%',
+  },
+  cardFieldValue: {
+    ...font.small,
+    fontSize: 13,
+    lineHeight: 18,
+    color: color.text,
+    flex: 1,
+    textAlign: 'right',
   },
 });

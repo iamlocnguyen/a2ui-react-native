@@ -164,7 +164,7 @@ export function SessionsPanel({
       <View style={styles.createBox}>
         {databases.filter((db) => db.available).length > 1 && onSelectDbKey && (
           <View style={styles.dbSelectorWrap}>
-            <Text style={styles.dbSelectorLabel}>User / Database:</Text>
+            <Text style={styles.dbSelectorLabel}>DB cho phiên mới:</Text>
             <View style={styles.dbPillRow}>
               {databases
                 .filter((db) => db.available)

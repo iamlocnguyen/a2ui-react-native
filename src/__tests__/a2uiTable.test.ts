@@ -6,9 +6,9 @@ import { applyPatchEnvelopeToMessage } from '../hooks/useChatMessages';
 import type { ChatMessage } from '../services/chatMessageApi';
 
 describe('A2UI Table framework component & sql.refresh patching', () => {
-  it('keeps defaultA2uiRegistry at 11 core primitives and adds Table in appA2uiRegistry', () => {
+  it('keeps defaultA2uiRegistry at 11 core primitives and registers Table + extended primitives in appA2uiRegistry', () => {
     expect(defaultA2uiRegistry.size).toBe(11);
-    expect(appA2uiRegistry.size).toBe(12);
+    expect(appA2uiRegistry.size).toBe(18);
     expect(appA2uiRegistry.get('Table')?.alias).toBe('tbl');
   });
 
