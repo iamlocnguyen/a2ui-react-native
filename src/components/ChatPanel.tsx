@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   StyleSheet,
@@ -17,33 +18,66 @@ interface ChatPanelProps {
   loading: boolean;
   sending: boolean;
   error: string | null;
+  showMenuButton?: boolean;
+  onOpenMenu?: () => void;
   onDismissError: () => void;
   onSend: (content: string) => Promise<boolean>;
 }
 
+/**
+ * Main chat conversation area showing the session header, error banner, auto-scrolling message list,
+ * AI thinking indicator, and message composer.
+ *
+ * Clears the input immediately on send for snappy UX and restores the text only if the request fails
+ * before saving (and the user hasn't already started typing new text).
+ *
+ * @param props - Active session, messages, status flags, optional mobile menu trigger, and handlers.
+ * @returns Rendered chat panel wrapped in `KeyboardAvoidingView`.
+ */
 export function ChatPanel({
   session,
   messages,
   loading,
   sending,
   error,
+  showMenuButton = false,
+  onOpenMenu,
   onDismissError,
   onSend,
 }: ChatPanelProps) {
   const [draft, setDraft] = useState('');
+  const listRef = useRef<FlatList<ChatMessage>>(null);
+
+  // Auto-scroll to the latest message or AI thinking indicator after layout settles.
+  useEffect(() => {
+    if (messages.length === 0 && !sending) return;
+    const frameId = requestAnimationFrame(() => {
+      listRef.current?.scrollToEnd({ animated: true });
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [messages.length, sending]);
 
   const handleSend = async () => {
     const trimmed = draft.trim();
     if (!trimmed || sending || !session) return;
+    setDraft('');
     const ok = await onSend(trimmed);
-    if (ok) {
-      setDraft('');
+    if (!ok) {
+      setDraft((current) => (current.length === 0 ? trimmed : current));
     }
   };
 
   return (
-    <View style={styles.container}>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
       <View style={styles.header}>
+        {showMenuButton && onOpenMenu ? (
+          <Pressable style={styles.menuButton} onPress={onOpenMenu} accessibilityLabel="Mở danh sách phiên chat">
+            <Text style={styles.menuButtonText}>☰</Text>
+          </Pressable>
+        ) : null}
         <Text style={styles.title} numberOfLines={1}>
           {session ? session.title : 'Chưa chọn phiên chat'}
         </Text>
@@ -70,6 +104,7 @@ export function ChatPanel({
         </View>
       ) : (
         <FlatList
+          ref={listRef}
           data={messages}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
@@ -133,7 +168,7 @@ export function ChatPanel({
           <Text style={styles.sendButtonText}>{sending ? 'Đang trả lời...' : 'Gửi'}</Text>
         </Pressable>
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -143,12 +178,27 @@ const styles = StyleSheet.create({
     backgroundColor: '#ffffff',
   },
   header: {
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderBottomWidth: 1,
     borderBottomColor: '#e2e8f0',
+    gap: 10,
+  },
+  menuButton: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: '#f1f5f9',
+  },
+  menuButtonText: {
+    fontSize: 16,
+    color: '#0f172a',
+    fontWeight: '700',
   },
   title: {
+    flex: 1,
     fontSize: 16,
     fontWeight: '700',
     color: '#0f172a',
