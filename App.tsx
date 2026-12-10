@@ -59,6 +59,7 @@ export default function App() {
             key={chat.selectedSessionId ?? 'none'}
             session={chat.selectedSession}
             messages={chat.messages}
+            activeUi={chat.activeUi}
             loading={chat.loadingMessages}
             sending={chat.sending}
             error={chat.error}
@@ -66,6 +67,9 @@ export default function App() {
             onOpenMenu={() => setDrawerOpen(true)}
             onDismissError={chat.clearError}
             onSend={chat.sendMessage}
+            onChangeUiState={chat.updateActiveState}
+            onFlushUiState={() => void chat.flushActiveState()}
+            onUiAction={(action, label) => void chat.triggerUiAction(action, label)}
           />
         </View>
 

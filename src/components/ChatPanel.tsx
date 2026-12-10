@@ -10,11 +10,15 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { ChatMessage, ChatSession } from '../services/chatApi';
+import { ChatMessage, ChatSession, ReactUiAction } from '../services/chatApi';
+import { ActiveUiView } from '../hooks/useChat';
+import { ActiveUiPanel } from './ActiveUiPanel';
+import { StateChangeKind } from './DynamicUiRenderer';
 
 interface ChatPanelProps {
   session: ChatSession | null;
   messages: ChatMessage[];
+  activeUi: ActiveUiView | null;
   loading: boolean;
   sending: boolean;
   error: string | null;
@@ -22,6 +26,9 @@ interface ChatPanelProps {
   onOpenMenu?: () => void;
   onDismissError: () => void;
   onSend: (content: string) => Promise<boolean>;
+  onChangeUiState: (bindPath: string, value: unknown, kind: StateChangeKind) => void;
+  onFlushUiState: () => void;
+  onUiAction: (action: ReactUiAction | undefined, fallbackLabel: string) => void;
 }
 
 /**
@@ -37,6 +44,7 @@ interface ChatPanelProps {
 export function ChatPanel({
   session,
   messages,
+  activeUi,
   loading,
   sending,
   error,
@@ -44,6 +52,9 @@ export function ChatPanel({
   onOpenMenu,
   onDismissError,
   onSend,
+  onChangeUiState,
+  onFlushUiState,
+  onUiAction,
 }: ChatPanelProps) {
   const [draft, setDraft] = useState('');
   const listRef = useRef<FlatList<ChatMessage>>(null);
@@ -137,6 +148,20 @@ export function ChatPanel({
           }}
         />
       )}
+
+      {activeUi ? (
+        <ActiveUiPanel
+          messageId={activeUi.messageId}
+          reactTree={activeUi.reactTree}
+          state={activeUi.state}
+          loading={activeUi.loading}
+          saving={activeUi.saving}
+          error={activeUi.error}
+          onChangeState={onChangeUiState}
+          onFlushState={onFlushUiState}
+          onAction={onUiAction}
+        />
+      ) : null}
 
       <View style={styles.composer}>
         <TextInput

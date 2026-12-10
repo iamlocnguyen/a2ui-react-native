@@ -8,17 +8,81 @@ export interface ChatSession {
   createdAt: string;
 }
 
+export type ReactUiNodeType =
+  | 'column'
+  | 'row'
+  | 'card'
+  | 'text'
+  | 'textInput'
+  | 'button'
+  | 'switch'
+  | 'select'
+  | 'list'
+  | 'image';
+
+export type ReactUiComponentName =
+  | 'View'
+  | 'Text'
+  | 'TextInput'
+  | 'Pressable'
+  | 'Switch'
+  | 'Select'
+  | 'Image';
+
+export interface ReactUiSelectOption {
+  label: string;
+  value: string;
+}
+
+export interface ReactUiAction {
+  name: string;
+  payload?: unknown;
+}
+
+export interface ReactUiNode {
+  id: string;
+  type: ReactUiNodeType;
+  component: ReactUiComponentName;
+  props: Record<string, unknown>;
+  bind?: string;
+  action?: ReactUiAction;
+  children: ReactUiNode[];
+}
+
+export interface ReactTree {
+  schemaVersion: number;
+  root: ReactUiNode;
+}
+
+export interface UiResponse {
+  messageId: string;
+  version: number;
+  ui: Record<string, unknown>;
+  reactTree: ReactTree;
+  updatedAt: string;
+}
+
+export interface StateResponse {
+  messageId: string;
+  version: number;
+  state: Record<string, unknown>;
+  updatedAt: string;
+}
+
 export interface ChatMessage {
   id: string;
   sessionId: string;
   role: MessageRole;
   content: string;
   createdAt: string;
+  hasUi?: boolean;
 }
 
 export interface SendMessageResponse {
   userMessage: ChatMessage;
   aiMessage: ChatMessage;
+  ui?: UiResponse | null;
+  state?: StateResponse | null;
 }
 
 export interface ApiFieldError {
@@ -51,6 +115,16 @@ export function isLlmPostSaveError(err: unknown): boolean {
 
 export function isSessionNotFoundError(err: unknown): boolean {
   return err instanceof ApiError && err.code === 'SESSION_NOT_FOUND';
+}
+
+/**
+ * Checks whether an error indicates an optimistic-locking conflict (`409 VERSION_CONFLICT`).
+ *
+ * @param err - Caught error value from an API call.
+ * @returns `true` if the server rejected the update due to a stale version.
+ */
+export function isVersionConflictError(err: unknown): boolean {
+  return err instanceof ApiError && (err.code === 'VERSION_CONFLICT' || err.status === 409);
 }
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -168,5 +242,55 @@ export function sendMessage(sessionId: string, content: string): Promise<SendMes
       body: JSON.stringify({ content: trimmed }),
     },
     SEND_MESSAGE_TIMEOUT_MS
+  );
+}
+
+/**
+ * Fetches the `chat_ui` payload (including `reactTree`) attached to a specific AI message.
+ *
+ * @param sessionId - Owning chat session UUID.
+ * @param messageId - AI message UUID carrying the UI.
+ * @returns Persisted UI contract and React Native element tree.
+ */
+export function getUi(sessionId: string, messageId: string): Promise<UiResponse> {
+  return requestJson<UiResponse>(
+    `/api/chat-sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/ui`
+  );
+}
+
+/**
+ * Fetches the `chat_state` JSON object and version paired with a specific AI message UI.
+ *
+ * @param sessionId - Owning chat session UUID.
+ * @param messageId - AI message UUID carrying the state.
+ * @returns Current state object and optimistic-lock version.
+ */
+export function getState(sessionId: string, messageId: string): Promise<StateResponse> {
+  return requestJson<StateResponse>(
+    `/api/chat-sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/state`
+  );
+}
+
+/**
+ * Replaces the full `chat_state` object for an AI message UI using optimistic locking (`baseVersion`).
+ *
+ * @param sessionId - Owning chat session UUID.
+ * @param messageId - AI message UUID carrying the state.
+ * @param baseVersion - Expected server version to guard against lost updates.
+ * @param state - Full replacement state JSON object.
+ * @returns Updated state payload with incremented version.
+ */
+export function replaceState(
+  sessionId: string,
+  messageId: string,
+  baseVersion: number,
+  state: Record<string, unknown>
+): Promise<StateResponse> {
+  return requestJson<StateResponse>(
+    `/api/chat-sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/state`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ baseVersion, state }),
+    }
   );
 }
