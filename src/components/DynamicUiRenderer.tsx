@@ -301,6 +301,8 @@ export function DynamicUiRenderer({
           <Switch
             value={checked}
             disabled={disabled}
+            trackColor={{ false: '#cbd5e1', true: '#4f46e5' }}
+            thumbColor="#ffffff"
             onValueChange={(nextVal) => {
               if (node.bind) {
                 onChangeState(node.bind, nextVal, 'discrete');
@@ -356,36 +358,41 @@ export function DynamicUiRenderer({
 const styles = StyleSheet.create({
   column: {
     flexDirection: 'column',
-    gap: 8,
+    gap: 12,
   },
   row: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   card: {
     backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 10,
-    padding: 12,
-    gap: 8,
+    borderRadius: 20,
+    padding: 18,
+    gap: 14,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 16,
+    elevation: 3,
   },
   cardTitle: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
     color: '#0f172a',
+    letterSpacing: -0.2,
     marginBottom: 2,
   },
   list: {
     flexDirection: 'column',
-    gap: 6,
+    gap: 8,
   },
   textTitle: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '700',
     color: '#0f172a',
+    letterSpacing: -0.3,
   },
   textSubtitle: {
     fontSize: 14,
@@ -398,53 +405,59 @@ const styles = StyleSheet.create({
   },
   textBody: {
     fontSize: 14,
-    color: '#0f172a',
-    lineHeight: 20,
+    color: '#1e293b',
+    lineHeight: 21,
   },
   fieldBlock: {
-    gap: 4,
+    gap: 6,
   },
   fieldLabel: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#334155',
+    color: '#475569',
+    marginLeft: 2,
   },
   textInput: {
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 8,
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    borderColor: '#e2e8f0',
+    borderRadius: 12,
+    backgroundColor: '#f8fafc',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     fontSize: 14,
     color: '#0f172a',
   },
   textInputMultiline: {
-    minHeight: 72,
+    minHeight: 84,
     textAlignVertical: 'top',
   },
   buttonBase: {
     alignSelf: 'flex-start',
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 12,
     borderWidth: 1,
   },
   buttonPrimary: {
-    backgroundColor: '#2563eb',
-    borderColor: '#2563eb',
+    backgroundColor: '#4f46e5',
+    borderColor: '#4f46e5',
+    shadowColor: '#4f46e5',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.22,
+    shadowRadius: 10,
+    elevation: 2,
   },
   buttonSecondary: {
-    backgroundColor: '#f1f5f9',
-    borderColor: '#cbd5e1',
+    backgroundColor: '#eef2ff',
+    borderColor: '#e0e7ff',
   },
   buttonOutline: {
     backgroundColor: '#ffffff',
-    borderColor: '#94a3b8',
+    borderColor: '#cbd5e1',
   },
   buttonDanger: {
-    backgroundColor: '#dc2626',
-    borderColor: '#dc2626',
+    backgroundColor: '#ef4444',
+    borderColor: '#ef4444',
   },
   buttonText: {
     fontSize: 14,
@@ -454,30 +467,31 @@ const styles = StyleSheet.create({
     color: '#ffffff',
   },
   buttonTextDark: {
-    color: '#0f172a',
+    color: '#1e293b',
   },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    paddingVertical: 4,
+    paddingVertical: 6,
   },
   switchLabel: {
     flex: 1,
     fontSize: 14,
-    color: '#0f172a',
+    fontWeight: '500',
+    color: '#1e293b',
   },
   selectTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 8,
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 10,
-    paddingVertical: 9,
+    borderColor: '#e2e8f0',
+    borderRadius: 12,
+    backgroundColor: '#f8fafc',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
   selectValueText: {
     fontSize: 14,
@@ -494,19 +508,24 @@ const styles = StyleSheet.create({
   },
   selectDropdown: {
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 8,
+    borderColor: '#e2e8f0',
+    borderRadius: 12,
     backgroundColor: '#ffffff',
     overflow: 'hidden',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    elevation: 2,
   },
   selectOption: {
-    paddingHorizontal: 10,
-    paddingVertical: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#f1f5f9',
   },
   selectOptionActive: {
-    backgroundColor: '#eff6ff',
+    backgroundColor: '#eef2ff',
   },
   selectOptionText: {
     fontSize: 14,
@@ -514,17 +533,17 @@ const styles = StyleSheet.create({
   },
   selectOptionTextActive: {
     fontWeight: '600',
-    color: '#1d4ed8',
+    color: '#4f46e5',
   },
   selectEmptyText: {
-    padding: 10,
+    padding: 12,
     fontSize: 13,
     color: '#64748b',
   },
   image: {
     width: '100%',
-    height: 160,
-    borderRadius: 8,
+    height: 170,
+    borderRadius: 14,
     backgroundColor: '#f1f5f9',
   },
   disabledControl: {

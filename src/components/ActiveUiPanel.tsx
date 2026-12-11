@@ -1,163 +1,203 @@
-import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ReactTree, ReactUiAction } from '../services/chatApi';
+import { ActiveUiView } from '../hooks/useChat';
+import { ReactUiAction } from '../services/chatApi';
 import { DynamicUiRenderer, StateChangeKind } from './DynamicUiRenderer';
 
 export interface ActiveUiPanelProps {
-  messageId: string;
-  reactTree: ReactTree | null;
-  state: Record<string, unknown>;
-  loading: boolean;
-  saving: boolean;
-  error: string | null;
+  activeUi: ActiveUiView | null;
   onChangeState: (bindPath: string, value: unknown, kind: StateChangeKind) => void;
   onFlushState: () => void;
+  onReload: () => void;
   onAction: (action: ReactUiAction | undefined, fallbackLabel: string) => void;
 }
 
 /**
- * Collapsible panel displaying the active dynamic UI (`reactTree`) for the latest AI message with
- * `hasUi = true` in the current session.
+ * Dedicated fixed dynamic-UI region that mounts the latest backend-returned `reactTree` and live
+ * `chat_state`.
  *
- * Mounts `<DynamicUiRenderer key={messageId} />` so live state updates never remount input fields
- * or steal keyboard focus while typing.
+ * Whenever the backend returns a newer UI (`activeUi.messageId` changes), React unmounts the old
+ * `<DynamicUiRenderer />` and mounts the replacement cleanly via `key={activeUi.messageId}`.
+ * When no UI exists in the current session, displays a clean placeholder waiting for `/edit-ui`.
  *
- * @param props - Active UI tree, live state, sync flags, and interaction callbacks.
- * @returns Collapsible Active UI panel above the chat composer.
+ * @param props - Current active UI view (or `null` when empty) and state/sync/action callbacks.
+ * @returns Full-height interactive UI canvas region.
  */
 export function ActiveUiPanel({
-  messageId,
-  reactTree,
-  state,
-  loading,
-  saving,
-  error,
+  activeUi,
   onChangeState,
   onFlushState,
+  onReload,
   onAction,
 }: ActiveUiPanelProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const handleRetry = () => {
+    if (activeUi && !activeUi.reactTree) {
+      onReload();
+    } else {
+      onFlushState();
+    }
+  };
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <Text style={styles.headerTitle}>Giao diện tương tác</Text>
-          {loading ? (
-            <ActivityIndicator size="small" color="#2563eb" />
-          ) : saving ? (
-            <Text style={styles.statusSaving}>Đang lưu...</Text>
+        <Text style={styles.headerTitle}>Giao diện tương tác</Text>
+        {activeUi ? (
+          activeUi.loading ? (
+            <View style={[styles.statusPill, styles.statusPillLoading]}>
+              <ActivityIndicator size="small" color="#4f46e5" />
+              <Text style={styles.statusLoadingText}>Đang tải...</Text>
+            </View>
+          ) : activeUi.saving ? (
+            <View style={[styles.statusPill, styles.statusPillSaving]}>
+              <View style={[styles.statusDot, styles.statusDotSaving]} />
+              <Text style={styles.statusSavingText}>Đang lưu...</Text>
+            </View>
           ) : (
-            <Text style={styles.statusSaved}>Đã đồng bộ</Text>
-          )}
-        </View>
-        <Pressable
-          style={styles.toggleButton}
-          onPress={() => setCollapsed((prev) => !prev)}
-          accessibilityLabel={collapsed ? 'Mở rộng giao diện tương tác' : 'Thu gọn giao diện tương tác'}
-        >
-          <Text style={styles.toggleButtonText}>{collapsed ? 'Mở rộng' : 'Thu gọn'}</Text>
-        </Pressable>
+            <View style={[styles.statusPill, styles.statusPillSaved]}>
+              <View style={[styles.statusDot, styles.statusDotSaved]} />
+              <Text style={styles.statusSavedText}>Đã đồng bộ</Text>
+            </View>
+          )
+        ) : null}
       </View>
 
-      {error ? (
+      {activeUi?.error ? (
         <View style={styles.errorRow}>
-          <Text style={styles.errorText}>{error}</Text>
-          <Pressable onPress={onFlushState}>
+          <Text style={styles.errorText}>{activeUi.error}</Text>
+          <Pressable style={styles.retryButton} onPress={handleRetry}>
             <Text style={styles.retryText}>Thử lại</Text>
           </Pressable>
         </View>
       ) : null}
 
-      {!collapsed ? (
-        <ScrollView
-          style={styles.bodyScroll}
-          contentContainerStyle={styles.bodyContent}
-          keyboardShouldPersistTaps="handled"
-        >
-          {loading && !reactTree ? (
-            <View style={styles.loadingBox}>
-              <ActivityIndicator size="small" color="#475569" />
-              <Text style={styles.loadingText}>Đang tải giao diện...</Text>
+      <ScrollView
+        style={styles.bodyScroll}
+        contentContainerStyle={styles.bodyContent}
+        keyboardShouldPersistTaps="handled"
+      >
+        {!activeUi ? (
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyBadge}>
+              <Text style={styles.emptyBadgeText}>A2UI</Text>
             </View>
-          ) : reactTree ? (
+            <Text style={styles.emptyTitle}>Chưa có giao diện động</Text>
+            <Text style={styles.emptyDescription}>
+              Gửi lệnh /edit-ui trong khung chat để AI tạo giao diện mới tại đây. Khi có bản mới,
+              giao diện cũ sẽ tự động được thay thế.
+            </Text>
+          </View>
+        ) : activeUi.loading && !activeUi.reactTree ? (
+          <View style={styles.loadingCard}>
+            <ActivityIndicator size="small" color="#4f46e5" />
+            <Text style={styles.loadingText}>Đang tải giao diện...</Text>
+          </View>
+        ) : activeUi.reactTree ? (
+          <View style={styles.canvasWrapper}>
             <DynamicUiRenderer
-              key={messageId}
-              node={reactTree.root}
-              state={state}
+              key={activeUi.messageId}
+              node={activeUi.reactTree.root}
+              state={activeUi.state}
               onChangeState={onChangeState}
               onFlushState={onFlushState}
               onAction={onAction}
             />
-          ) : null}
-        </ScrollView>
-      ) : null}
+            <Text style={styles.footerHint}>
+              Giao diện mới từ backend sẽ tự thay thế tại đây
+            </Text>
+          </View>
+        ) : null}
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    borderTopWidth: 1,
-    borderTopColor: '#cbd5e1',
-    backgroundColor: '#f8fafc',
-    maxHeight: 340,
+    flex: 1,
+    backgroundColor: '#f6f7fb',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 12,
   },
   headerTitle: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
     color: '#0f172a',
+    letterSpacing: -0.2,
   },
-  statusSaving: {
-    fontSize: 11,
-    color: '#b45309',
-    fontWeight: '600',
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
   },
-  statusSaved: {
-    fontSize: 11,
-    color: '#15803d',
-    fontWeight: '600',
+  statusPillSaved: {
+    backgroundColor: '#ecfdf5',
   },
-  toggleButton: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    backgroundColor: '#e2e8f0',
+  statusPillSaving: {
+    backgroundColor: '#fffbeb',
   },
-  toggleButtonText: {
+  statusPillLoading: {
+    backgroundColor: '#eef2ff',
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  statusDotSaved: {
+    backgroundColor: '#10b981',
+  },
+  statusDotSaving: {
+    backgroundColor: '#f59e0b',
+  },
+  statusSavedText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#334155',
+    color: '#059669',
+  },
+  statusSavingText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#d97706',
+  },
+  statusLoadingText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#4f46e5',
   },
   errorRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: '#fef2f2',
-    borderBottomWidth: 1,
-    borderBottomColor: '#fecaca',
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    gap: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    marginHorizontal: 16,
+    marginBottom: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    gap: 10,
   },
   errorText: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 13,
     color: '#b91c1c',
+    lineHeight: 18,
+  },
+  retryButton: {
+    backgroundColor: '#fee2e2',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
   },
   retryText: {
     fontSize: 12,
@@ -165,19 +205,78 @@ const styles = StyleSheet.create({
     color: '#991b1b',
   },
   bodyScroll: {
-    flexGrow: 0,
+    flex: 1,
   },
   bodyContent: {
-    padding: 12,
+    paddingHorizontal: 16,
+    paddingTop: 4,
+    paddingBottom: 24,
+    flexGrow: 1,
   },
-  loadingBox: {
+  canvasWrapper: {
+    gap: 14,
+  },
+  footerHint: {
+    fontSize: 12,
+    color: '#94a3b8',
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  emptyCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 20,
+    padding: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 20,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 14,
+    elevation: 2,
+    gap: 10,
+  },
+  emptyBadge: {
+    backgroundColor: '#eef2ff',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  emptyBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#4f46e5',
+    letterSpacing: 0.4,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  emptyDescription: {
+    fontSize: 13,
+    color: '#64748b',
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  loadingCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingVertical: 8,
+    justifyContent: 'center',
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 20,
+    marginTop: 12,
+    gap: 10,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    elevation: 2,
   },
   loadingText: {
-    fontSize: 13,
+    fontSize: 14,
     color: '#475569',
+    fontWeight: '500',
   },
 });

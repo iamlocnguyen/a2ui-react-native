@@ -10,51 +10,42 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { ChatMessage, ChatSession, ReactUiAction } from '../services/chatApi';
-import { ActiveUiView } from '../hooks/useChat';
-import { ActiveUiPanel } from './ActiveUiPanel';
-import { StateChangeKind } from './DynamicUiRenderer';
+import { ChatMessage, ChatSession } from '../services/chatApi';
 
 interface ChatPanelProps {
   session: ChatSession | null;
   messages: ChatMessage[];
-  activeUi: ActiveUiView | null;
   loading: boolean;
   sending: boolean;
   error: string | null;
+  hideHeader?: boolean;
   showMenuButton?: boolean;
   onOpenMenu?: () => void;
   onDismissError: () => void;
   onSend: (content: string) => Promise<boolean>;
-  onChangeUiState: (bindPath: string, value: unknown, kind: StateChangeKind) => void;
-  onFlushUiState: () => void;
-  onUiAction: (action: ReactUiAction | undefined, fallbackLabel: string) => void;
 }
 
 /**
- * Main chat conversation area showing the session header, error banner, auto-scrolling message list,
- * AI thinking indicator, and message composer.
+ * Main chat conversation area showing the optional session header, error banner, auto-scrolling
+ * message list, AI thinking indicator, and floating capsule message composer.
  *
- * Clears the input immediately on send for snappy UX and restores the text only if the request fails
- * before saving (and the user hasn't already started typing new text).
+ * Clears the input immediately on send for snappy UX and restores the text only if the request
+ * fails before saving (and the user hasn't already started typing new text).
  *
- * @param props - Active session, messages, status flags, optional mobile menu trigger, and handlers.
+ * @param props - Active session, messages, status flags, header visibility options, and handlers.
  * @returns Rendered chat panel wrapped in `KeyboardAvoidingView`.
  */
 export function ChatPanel({
   session,
   messages,
-  activeUi,
   loading,
   sending,
   error,
+  hideHeader = false,
   showMenuButton = false,
   onOpenMenu,
   onDismissError,
   onSend,
-  onChangeUiState,
-  onFlushUiState,
-  onUiAction,
 }: ChatPanelProps) {
   const [draft, setDraft] = useState('');
   const listRef = useRef<FlatList<ChatMessage>>(null);
@@ -78,26 +69,34 @@ export function ChatPanel({
     }
   };
 
+  const canSend = Boolean(session) && !sending && draft.trim().length > 0;
+
   return (
     <KeyboardAvoidingView
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={styles.header}>
-        {showMenuButton && onOpenMenu ? (
-          <Pressable style={styles.menuButton} onPress={onOpenMenu} accessibilityLabel="Mở danh sách phiên chat">
-            <Text style={styles.menuButtonText}>☰</Text>
-          </Pressable>
-        ) : null}
-        <Text style={styles.title} numberOfLines={1}>
-          {session ? session.title : 'Chưa chọn phiên chat'}
-        </Text>
-      </View>
+      {!hideHeader ? (
+        <View style={styles.header}>
+          {showMenuButton && onOpenMenu ? (
+            <Pressable
+              style={styles.menuButton}
+              onPress={onOpenMenu}
+              accessibilityLabel="Mở danh sách phiên chat"
+            >
+              <Text style={styles.menuButtonText}>☰</Text>
+            </Pressable>
+          ) : null}
+          <Text style={styles.title} numberOfLines={1}>
+            {session ? session.title : 'Chưa chọn phiên chat'}
+          </Text>
+        </View>
+      ) : null}
 
       {error ? (
         <View style={styles.errorBanner}>
           <Text style={styles.errorText}>{error}</Text>
-          <Pressable onPress={onDismissError}>
+          <Pressable style={styles.errorDismissBtn} onPress={onDismissError}>
             <Text style={styles.errorDismiss}>Đóng</Text>
           </Pressable>
         </View>
@@ -111,7 +110,7 @@ export function ChatPanel({
         </View>
       ) : loading ? (
         <View style={styles.centered}>
-          <ActivityIndicator />
+          <ActivityIndicator color="#4f46e5" />
         </View>
       ) : (
         <FlatList
@@ -119,79 +118,82 @@ export function ChatPanel({
           data={messages}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
-            <Text style={styles.placeholderText}>
-              Chưa có tin nhắn nào trong phiên này. Hãy gửi câu hỏi cho AI.
-            </Text>
+            <View style={styles.emptyWrap}>
+              <Text style={styles.placeholderText}>
+                Chưa có tin nhắn nào. Hãy trò chuyện hoặc gõ /edit-ui để tạo giao diện động.
+              </Text>
+            </View>
           }
           ListFooterComponent={
             sending ? (
               <View style={[styles.bubble, styles.aiBubble, styles.thinkingBubble]}>
-                <Text style={[styles.bubbleRole, styles.aiRole]}>AI</Text>
+                <View style={styles.aiBadge}>
+                  <Text style={styles.aiBadgeText}>AI</Text>
+                </View>
                 <View style={styles.thinkingRow}>
-                  <ActivityIndicator size="small" color="#475569" />
+                  <ActivityIndicator size="small" color="#4f46e5" />
                   <Text style={styles.thinkingText}>AI đang trả lời...</Text>
                 </View>
               </View>
             ) : undefined
           }
           renderItem={({ item }) => {
-            const isUser = item.role === 'user';
+            const isUser = item.role === 'USER';
             return (
               <View style={[styles.bubble, isUser ? styles.userBubble : styles.aiBubble]}>
-                <Text style={[styles.bubbleRole, isUser ? styles.userRole : styles.aiRole]}>
-                  {isUser ? 'Bạn' : 'AI'}
+                {!isUser ? (
+                  <View style={styles.aiBadge}>
+                    <Text style={styles.aiBadgeText}>AI</Text>
+                  </View>
+                ) : null}
+                <Text style={[styles.bubbleContent, isUser && styles.userBubbleContent]}>
+                  {item.content}
                 </Text>
-                <Text style={styles.bubbleContent}>{item.content}</Text>
               </View>
             );
           }}
         />
       )}
 
-      {activeUi ? (
-        <ActiveUiPanel
-          messageId={activeUi.messageId}
-          reactTree={activeUi.reactTree}
-          state={activeUi.state}
-          loading={activeUi.loading}
-          saving={activeUi.saving}
-          error={activeUi.error}
-          onChangeState={onChangeUiState}
-          onFlushState={onFlushUiState}
-          onAction={onUiAction}
-        />
-      ) : null}
-
-      <View style={styles.composer}>
-        <TextInput
-          style={styles.input}
-          value={draft}
-          onChangeText={setDraft}
-          placeholder={session ? 'Nhập tin nhắn gửi AI...' : 'Tạo phiên chat trước khi gửi'}
-          editable={Boolean(session) && !sending}
-          multiline
-          onKeyPress={(e) => {
-            if (Platform.OS === 'web') {
-              const nativeEvent = e.nativeEvent as unknown as {
-                key?: string;
-                shiftKey?: boolean;
-                isComposing?: boolean;
-              };
-              if (nativeEvent.key === 'Enter' && !nativeEvent.shiftKey && !nativeEvent.isComposing) {
-                e.preventDefault();
-                void handleSend();
+      <View style={styles.composerOuter}>
+        <View style={styles.composerCapsule}>
+          <TextInput
+            style={styles.input}
+            value={draft}
+            onChangeText={setDraft}
+            placeholder={session ? 'Nhắn tin hoặc gõ /edit-ui...' : 'Tạo phiên chat trước khi gửi'}
+            placeholderTextColor="#94a3b8"
+            editable={Boolean(session) && !sending}
+            multiline
+            onKeyPress={(e) => {
+              if (Platform.OS === 'web') {
+                const nativeEvent = e.nativeEvent as unknown as {
+                  key?: string;
+                  shiftKey?: boolean;
+                  isComposing?: boolean;
+                };
+                if (nativeEvent.key === 'Enter' && !nativeEvent.shiftKey && !nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void handleSend();
+                }
               }
-            }
-          }}
-        />
-        <Pressable
-          style={[styles.sendButton, (!session || sending || !draft.trim()) && styles.sendButtonDisabled]}
-          disabled={!session || sending || !draft.trim()}
-          onPress={() => void handleSend()}
-        >
-          <Text style={styles.sendButtonText}>{sending ? 'Đang trả lời...' : 'Gửi'}</Text>
-        </Pressable>
+            }}
+          />
+          <Pressable
+            style={[styles.sendButton, !canSend && styles.sendButtonDisabled]}
+            disabled={!canSend}
+            onPress={() => void handleSend()}
+            accessibilityLabel="Gửi tin nhắn"
+          >
+            {sending ? (
+              <ActivityIndicator size="small" color="#ffffff" />
+            ) : (
+              <Text style={styles.sendButtonText}>↑</Text>
+            )}
+          </Pressable>
+        </View>
       </View>
     </KeyboardAvoidingView>
   );
@@ -200,21 +202,24 @@ export function ChatPanel({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#f6f7fb',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 15,
+    backgroundColor: '#ffffff',
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: '#eceff5',
     gap: 10,
   },
   menuButton: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: '#f1f5f9',
   },
   menuButtonText: {
@@ -227,26 +232,37 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     color: '#0f172a',
+    letterSpacing: -0.2,
   },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: '#fef2f2',
-    borderBottomWidth: 1,
-    borderBottomColor: '#fecaca',
-    paddingHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    marginHorizontal: 16,
+    marginTop: 10,
+    paddingHorizontal: 14,
     paddingVertical: 10,
+    gap: 10,
   },
   errorText: {
     flex: 1,
     fontSize: 13,
     color: '#b91c1c',
-    marginRight: 12,
+    lineHeight: 18,
+  },
+  errorDismissBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: '#fee2e2',
   },
   errorDismiss: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 12,
+    fontWeight: '700',
     color: '#991b1b',
   },
   centered: {
@@ -255,6 +271,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
   },
+  emptyWrap: {
+    paddingTop: 48,
+    paddingHorizontal: 20,
+  },
   placeholderText: {
     fontSize: 14,
     color: '#64748b',
@@ -262,25 +282,50 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   listContent: {
-    padding: 16,
-    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 12,
+    gap: 12,
   },
   bubble: {
-    maxWidth: '80%',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    maxWidth: '84%',
+    borderRadius: 18,
+    paddingHorizontal: 15,
+    paddingVertical: 11,
   },
   userBubble: {
     alignSelf: 'flex-end',
-    backgroundColor: '#eff6ff',
-    borderColor: '#bfdbfe',
+    backgroundColor: '#4f46e5',
+    borderBottomRightRadius: 6,
+    shadowColor: '#4f46e5',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+    elevation: 2,
   },
   aiBubble: {
     alignSelf: 'flex-start',
-    backgroundColor: '#f8fafc',
-    borderColor: '#e2e8f0',
+    backgroundColor: '#ffffff',
+    borderBottomLeftRadius: 6,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+    gap: 6,
+  },
+  aiBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#eef2ff',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  aiBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#4f46e5',
+    letterSpacing: 0.3,
   },
   thinkingBubble: {
     marginTop: 4,
@@ -292,58 +337,61 @@ const styles = StyleSheet.create({
   },
   thinkingText: {
     fontSize: 13,
-    color: '#475569',
+    color: '#64748b',
     fontStyle: 'italic',
-  },
-  bubbleRole: {
-    fontSize: 11,
-    fontWeight: '600',
-    marginBottom: 2,
-    textTransform: 'uppercase',
-  },
-  userRole: {
-    color: '#1d4ed8',
-  },
-  aiRole: {
-    color: '#475569',
   },
   bubbleContent: {
     fontSize: 14,
-    color: '#0f172a',
-    lineHeight: 20,
+    color: '#1e293b',
+    lineHeight: 21,
   },
-  composer: {
+  userBubbleContent: {
+    color: '#ffffff',
+  },
+  composerOuter: {
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    paddingBottom: 14,
+    backgroundColor: '#f6f7fb',
+  },
+  composerCapsule: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    padding: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#e2e8f0',
+    backgroundColor: '#ffffff',
+    borderRadius: 24,
+    paddingLeft: 16,
+    paddingRight: 6,
+    paddingVertical: 6,
     gap: 8,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.07,
+    shadowRadius: 14,
+    elevation: 3,
   },
   input: {
     flex: 1,
-    minHeight: 40,
-    maxHeight: 120,
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 8,
-    paddingHorizontal: 12,
+    minHeight: 36,
+    maxHeight: 110,
     paddingVertical: 8,
     fontSize: 14,
     color: '#0f172a',
   },
   sendButton: {
-    backgroundColor: '#2563eb',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 8,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#4f46e5',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sendButtonDisabled: {
-    backgroundColor: '#94a3b8',
+    backgroundColor: '#cbd5e1',
   },
   sendButtonText: {
     color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 17,
+    fontWeight: '700',
+    lineHeight: 19,
   },
 });

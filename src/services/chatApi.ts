@@ -1,6 +1,6 @@
 import { getApiBaseUrl } from '../config/api';
 
-export type MessageRole = 'user' | 'ai';
+export type MessageRole = 'USER' | 'AI';
 
 export interface ChatSession {
   id: string;

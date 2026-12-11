@@ -47,7 +47,7 @@ function toErrorMessage(err: unknown): string {
 function findLatestUiMessage(messages: ChatMessage[]): ChatMessage | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
-    if (msg.role === 'ai' && msg.hasUi) {
+    if (msg.role === 'AI' && msg.hasUi) {
       return msg;
     }
   }
@@ -341,6 +341,44 @@ export function useChat() {
   }, [flushActiveState]);
 
   /**
+   * Retries loading `GET /ui` and `GET /state` for the current active UI message when initial
+   * hydration failed (e.g. transient network error). Guards against stale session or UI switches.
+   */
+  const reloadActiveUi = useCallback(async (): Promise<void> => {
+    const targetSessionId = selectedIdRef.current;
+    const targetMsgId = activeUiMsgIdRef.current;
+    if (!targetSessionId || !targetMsgId) return;
+
+    setLoadingUi(true);
+    activeUiErrorRef.current = null;
+    setActiveUiError(null);
+    try {
+      const [uiRes, stateRes] = await Promise.all([
+        apiGetUi(targetSessionId, targetMsgId),
+        apiGetState(targetSessionId, targetMsgId),
+      ]);
+      if (selectedIdRef.current !== targetSessionId || activeUiMsgIdRef.current !== targetMsgId) {
+        return;
+      }
+      localUiStateRef.current = stateRes.state;
+      uiStateVersionRef.current = stateRes.version;
+      dirtyPathsRef.current.clear();
+      setActiveReactTree(uiRes.reactTree);
+      setActiveUiState(stateRes.state);
+    } catch (err) {
+      if (selectedIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMsgId) {
+        const msg = toErrorMessage(err);
+        activeUiErrorRef.current = msg;
+        setActiveUiError(msg);
+      }
+    } finally {
+      if (selectedIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMsgId) {
+        setLoadingUi(false);
+      }
+    }
+  }, []);
+
+  /**
    * Updates a bound field in local UI state immediately and schedules a debounced `PUT /state`.
    *
    * @param bindPath - Dot-separated state path from `ReactUiNode.bind`.
@@ -466,7 +504,7 @@ export function useChat() {
       const optimisticUser: ChatMessage = {
         id: tempId,
         sessionId: targetSessionId,
-        role: 'user',
+        role: 'USER',
         content,
         createdAt: new Date().toISOString(),
       };
@@ -608,6 +646,7 @@ export function useChat() {
     sendMessage,
     updateActiveState,
     flushActiveState,
+    reloadActiveUi,
     triggerUiAction,
   };
 }

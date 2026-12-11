@@ -118,35 +118,37 @@ export function SessionList({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#ffffff',
     borderRightWidth: 1,
-    borderRightColor: '#e2e8f0',
+    borderRightColor: '#eceff5',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: '#eceff5',
   },
   headerTitle: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
     color: '#0f172a',
+    letterSpacing: -0.2,
   },
   newButton: {
-    backgroundColor: '#2563eb',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
+    backgroundColor: '#4f46e5',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
   },
   newButtonDisabled: {
-    backgroundColor: '#93c5fd',
+    backgroundColor: '#a5b4fc',
   },
   newButtonText: {
     color: '#ffffff',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '600',
   },
   centered: {
@@ -163,13 +165,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginHorizontal: 10,
+    marginTop: 6,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    borderRadius: 12,
   },
   itemActive: {
-    backgroundColor: '#e0f2fe',
+    backgroundColor: '#eef2ff',
   },
   itemSelectArea: {
     flex: 1,
@@ -181,17 +184,17 @@ const styles = StyleSheet.create({
     color: '#334155',
   },
   itemTitleActive: {
-    color: '#0369a1',
+    color: '#4338ca',
     fontWeight: '600',
   },
   deleteButton: {
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 4,
+    borderRadius: 6,
   },
   deleteButtonText: {
     fontSize: 12,
-    color: '#dc2626',
+    color: '#ef4444',
     fontWeight: '600',
   },
   confirmActions: {
@@ -200,10 +203,10 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   confirmButton: {
-    backgroundColor: '#dc2626',
+    backgroundColor: '#ef4444',
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 4,
+    borderRadius: 6,
   },
   confirmButtonText: {
     fontSize: 12,
@@ -214,7 +217,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#e2e8f0',
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 4,
+    borderRadius: 6,
   },
   cancelButtonText: {
     fontSize: 12,
