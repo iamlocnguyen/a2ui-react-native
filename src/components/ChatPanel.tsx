@@ -10,13 +10,15 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { ChatMessage, ChatSession } from '../services/chatApi';
+import { ChatMessage, ChatSession, StreamStatusPhase } from '../services/chatApi';
 
 interface ChatPanelProps {
   session: ChatSession | null;
   messages: ChatMessage[];
   loading: boolean;
   sending: boolean;
+  streamingText?: string;
+  streamStatus?: StreamStatusPhase | null;
   error: string | null;
   hideHeader?: boolean;
   showMenuButton?: boolean;
@@ -40,6 +42,8 @@ export function ChatPanel({
   messages,
   loading,
   sending,
+  streamingText = '',
+  streamStatus = null,
   error,
   hideHeader = false,
   showMenuButton = false,
@@ -50,14 +54,14 @@ export function ChatPanel({
   const [draft, setDraft] = useState('');
   const listRef = useRef<FlatList<ChatMessage>>(null);
 
-  // Auto-scroll to the latest message or AI thinking indicator after layout settles.
+  // Auto-scroll to the latest message or live streaming AI bubble after layout settles.
   useEffect(() => {
-    if (messages.length === 0 && !sending) return;
+    if (messages.length === 0 && !sending && streamingText.length === 0) return;
     const frameId = requestAnimationFrame(() => {
       listRef.current?.scrollToEnd({ animated: true });
     });
     return () => cancelAnimationFrame(frameId);
-  }, [messages.length, sending]);
+  }, [messages.length, sending, streamingText]);
 
   const handleSend = async () => {
     const trimmed = draft.trim();
@@ -122,7 +126,7 @@ export function ChatPanel({
           ListEmptyComponent={
             <View style={styles.emptyWrap}>
               <Text style={styles.placeholderText}>
-                Chưa có tin nhắn nào. Hãy trò chuyện hoặc gõ /edit-ui để tạo giao diện động.
+                Chưa có tin nhắn nào. Hãy trò chuyện tự nhiên hoặc yêu cầu AI tạo giao diện động.
               </Text>
             </View>
           }
@@ -132,9 +136,18 @@ export function ChatPanel({
                 <View style={styles.aiBadge}>
                   <Text style={styles.aiBadgeText}>AI</Text>
                 </View>
+                {streamingText.length > 0 ? (
+                  <Text style={styles.bubbleContent}>{streamingText}</Text>
+                ) : null}
                 <View style={styles.thinkingRow}>
                   <ActivityIndicator size="small" color="#4f46e5" />
-                  <Text style={styles.thinkingText}>AI đang trả lời...</Text>
+                  <Text style={styles.thinkingText}>
+                    {streamStatus === 'building_ui'
+                      ? 'Đang dựng giao diện...'
+                      : streamStatus === 'repairing_ui'
+                        ? 'Đang tinh chỉnh giao diện...'
+                        : 'AI đang trả lời...'}
+                  </Text>
                 </View>
               </View>
             ) : undefined
@@ -163,7 +176,7 @@ export function ChatPanel({
             style={styles.input}
             value={draft}
             onChangeText={setDraft}
-            placeholder={session ? 'Nhắn tin hoặc gõ /edit-ui...' : 'Tạo phiên chat trước khi gửi'}
+            placeholder={session ? 'Nhắn tin hoặc yêu cầu tạo giao diện...' : 'Tạo phiên chat trước khi gửi'}
             placeholderTextColor="#94a3b8"
             editable={Boolean(session) && !sending}
             multiline

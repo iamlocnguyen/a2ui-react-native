@@ -67,10 +67,13 @@ export default function App() {
   const uiSlotNode = (
     <ActiveUiPanel
       activeUi={chat.activeUi}
+      busy={chat.sending}
       onChangeState={chat.updateActiveState}
       onFlushState={() => void chat.flushActiveState()}
       onReload={() => void chat.reloadActiveUi()}
-      onAction={(action, label) => void chat.triggerUiAction(action, label)}
+      onAction={(componentId, action, label) =>
+        void chat.triggerUiAction(componentId, action, label)
+      }
     />
   );
 
@@ -81,6 +84,8 @@ export default function App() {
       messages={chat.messages}
       loading={chat.loadingMessages}
       sending={chat.sending}
+      streamingText={chat.streamingText}
+      streamStatus={chat.streamStatus}
       error={chat.error}
       hideHeader={!isWide}
       onDismissError={chat.clearError}

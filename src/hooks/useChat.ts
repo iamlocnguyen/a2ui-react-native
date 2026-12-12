@@ -1,23 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StateChangeKind } from '../components/DynamicUiRenderer';
 import {
+  ApiError,
   ChatMessage,
   ChatSession,
   ReactTree,
   ReactUiAction,
+  StreamStatusPhase,
+  UiActionPayload,
   createSession as apiCreateSession,
   deleteSession as apiDeleteSession,
   getState as apiGetState,
   getUi as apiGetUi,
   isLlmPostSaveError,
   isSessionNotFoundError,
-  isVersionConflictError,
+  isStaleUiError,
   listMessages as apiListMessages,
   listSessions as apiListSessions,
   replaceState as apiReplaceState,
   sendMessage as apiSendMessage,
+  streamMessage as apiStreamMessage,
 } from '../services/chatApi';
-import { getByPath, isStateValueEqual, mergeDirtyPaths, setByPath } from '../utils/statePath';
+import { getByPath, isStateValueEqual, setByPath } from '../utils/statePath';
 
 const TEXT_DEBOUNCE_MS = 400;
 const DISCRETE_DEBOUNCE_MS = 180;
@@ -55,17 +59,10 @@ function findLatestUiMessage(messages: ChatMessage[]): ChatMessage | null {
 }
 
 /**
- * React hook managing chat sessions, messages, active dynamic UI (`reactTree`), and debounced
- * optimistic-lock `PUT /state` persistence.
+ * React hook managing chat sessions, messages, SSE streaming responses, interactive UI actions,
+ * and serialized Last-Write-Wins `PUT /state` persistence.
  *
- * Uses straightforward React state paired with synchronous refs to:
- * - Prevent rapid double-click duplicate requests (`creatingRef`, `sendingRef`, `deletingIdRef`).
- * - Skip redundant `GET /messages` immediately after creating an empty session (`skipFetchIdRef`).
- * - Guard against cross-session message/UI leakage when switching sessions (`selectedIdRef`).
- * - Synchronize user edits on the active UI via local-first state + trailing debounce +
- *   sequential `PUT /state` queue + bounded `409 VERSION_CONFLICT` merge recovery.
- *
- * @returns Chat state values, active UI state, loading/action flags, and memoized handlers.
+ * @returns Chat state values, streaming state, active UI state, and memoized handlers.
  */
 export function useChat() {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -76,6 +73,8 @@ export function useChat() {
   const [creating, setCreating] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
+  const [streamStatus, setStreamStatus] = useState<StreamStatusPhase | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Active UI state for the latest AI message with hasUi = true in the selected session.
@@ -93,16 +92,14 @@ export function useChat() {
   const creatingRef = useRef(false);
   const deletingIdRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const activeUiMsgIdRef = useRef<string | null>(null);
   const localUiStateRef = useRef<Record<string, unknown>>({});
-  const uiStateVersionRef = useRef<number>(0);
   const dirtyPathsRef = useRef<Set<string>>(new Set());
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const savingStateRef = useRef(false);
-  const pendingFlushRef = useRef(false);
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   const activeUiErrorRef = useRef<string | null>(null);
-  const flushFnRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
     sessionsRef.current = sessions;
@@ -119,13 +116,20 @@ export function useChat() {
     }
   }, []);
 
+  const abortActiveStream = useCallback(() => {
+    if (streamAbortRef.current) {
+      streamAbortRef.current.abort();
+      streamAbortRef.current = null;
+    }
+    setStreamingText('');
+    setStreamStatus(null);
+  }, []);
+
   const resetActiveUi = useCallback(() => {
     cancelDebounceTimer();
     activeUiMsgIdRef.current = null;
     localUiStateRef.current = {};
-    uiStateVersionRef.current = 0;
     dirtyPathsRef.current.clear();
-    pendingFlushRef.current = false;
     activeUiErrorRef.current = null;
     setActiveUiMessageId(null);
     setActiveReactTree(null);
@@ -135,8 +139,13 @@ export function useChat() {
     setActiveUiError(null);
   }, [cancelDebounceTimer]);
 
-  // Ensure any pending debounce timer is cleared on unmount to avoid leaks or post-unmount writes.
-  useEffect(() => cancelDebounceTimer, [cancelDebounceTimer]);
+  // Clear timers and abort any active SSE stream on unmount.
+  useEffect(() => {
+    return () => {
+      cancelDebounceTimer();
+      streamAbortRef.current?.abort();
+    };
+  }, [cancelDebounceTimer]);
 
   useEffect(() => {
     let cancelled = false;
@@ -160,6 +169,42 @@ export function useChat() {
       cancelled = true;
     };
   }, []);
+
+  const hydrateUiForMessage = useCallback(
+    async (sessionId: string, messageId: string, isCancelled?: () => boolean) => {
+      activeUiMsgIdRef.current = messageId;
+      setActiveUiMessageId(messageId);
+      setActiveReactTree(null);
+      setActiveUiState({});
+      setActiveUiError(null);
+      activeUiErrorRef.current = null;
+      setLoadingUi(true);
+      try {
+        const [uiRes, stateRes] = await Promise.all([
+          apiGetUi(sessionId, messageId),
+          apiGetState(sessionId, messageId),
+        ]);
+        if (isCancelled?.() || selectedIdRef.current !== sessionId) return;
+        activeUiMsgIdRef.current = uiRes.messageId;
+        localUiStateRef.current = stateRes.state;
+        dirtyPathsRef.current.clear();
+        setActiveUiMessageId(uiRes.messageId);
+        setActiveReactTree(uiRes.reactTree);
+        setActiveUiState(stateRes.state);
+      } catch (err) {
+        if (!isCancelled?.() && selectedIdRef.current === sessionId) {
+          const msg = toErrorMessage(err);
+          activeUiErrorRef.current = msg;
+          setActiveUiError(msg);
+        }
+      } finally {
+        if (!isCancelled?.() && selectedIdRef.current === sessionId) {
+          setLoadingUi(false);
+        }
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (!selectedSessionId) {
@@ -195,38 +240,7 @@ export function useChat() {
           activeUiErrorRef.current = null;
           return;
         }
-
-        activeUiMsgIdRef.current = latestUiMsg.id;
-        setActiveUiMessageId(latestUiMsg.id);
-        setActiveReactTree(null);
-        setActiveUiState({});
-        setActiveUiError(null);
-        activeUiErrorRef.current = null;
-        setLoadingUi(true);
-        try {
-          const [uiRes, stateRes] = await Promise.all([
-            apiGetUi(selectedSessionId, latestUiMsg.id),
-            apiGetState(selectedSessionId, latestUiMsg.id),
-          ]);
-          if (cancelled || selectedIdRef.current !== selectedSessionId) return;
-          activeUiMsgIdRef.current = uiRes.messageId;
-          localUiStateRef.current = stateRes.state;
-          uiStateVersionRef.current = stateRes.version;
-          dirtyPathsRef.current.clear();
-          setActiveUiMessageId(uiRes.messageId);
-          setActiveReactTree(uiRes.reactTree);
-          setActiveUiState(stateRes.state);
-        } catch (err) {
-          if (!cancelled && selectedIdRef.current === selectedSessionId) {
-            const msg = toErrorMessage(err);
-            activeUiErrorRef.current = msg;
-            setActiveUiError(msg);
-          }
-        } finally {
-          if (!cancelled && selectedIdRef.current === selectedSessionId) {
-            setLoadingUi(false);
-          }
-        }
+        await hydrateUiForMessage(selectedSessionId, latestUiMsg.id, () => cancelled);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -241,142 +255,95 @@ export function useChat() {
     return () => {
       cancelled = true;
     };
-  }, [selectedSessionId, cancelDebounceTimer]);
+  }, [selectedSessionId, cancelDebounceTimer, hydrateUiForMessage]);
 
   /**
-   * Flushes any locally modified `chat_state` values to `PUT /state` sequentially.
-   *
-   * On `409 VERSION_CONFLICT`, fetches the latest server state via `GET /state`, merges only the
-   * user's dirty binding paths onto the server state (preserving concurrent `/edit-state` updates
-   * on other keys), and retries `PUT /state` at most once.
+   * Serializes local `chat_state` flushes onto `saveChainRef` so concurrent debounced edits or an
+   * action click never race ahead of an in-flight `PUT /state` request.
    */
   const flushActiveState = useCallback(async (): Promise<void> => {
     cancelDebounceTimer();
     const targetSessionId = selectedIdRef.current;
     const targetMsgId = activeUiMsgIdRef.current;
     if (!targetSessionId || !targetMsgId) return;
-    if (dirtyPathsRef.current.size === 0 && !activeUiErrorRef.current) return;
-
-    if (savingStateRef.current) {
-      pendingFlushRef.current = true;
+    if (dirtyPathsRef.current.size === 0 && !activeUiErrorRef.current) {
+      await saveChainRef.current.catch(() => undefined);
       return;
     }
 
-    savingStateRef.current = true;
-    setSavingUiState(true);
-    activeUiErrorRef.current = null;
-    setActiveUiError(null);
-
-    const snapshotState = localUiStateRef.current;
-    const snapshotDirty = new Set(dirtyPathsRef.current);
-
-    const clearUnchangedDirtyKeys = (sentState: Record<string, unknown>, sentDirty: Set<string>) => {
-      for (const path of sentDirty) {
-        if (isStateValueEqual(getByPath(sentState, path), getByPath(localUiStateRef.current, path))) {
-          dirtyPathsRef.current.delete(path);
+    const nextSave = saveChainRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        if (selectedIdRef.current !== targetSessionId || activeUiMsgIdRef.current !== targetMsgId) {
+          return;
         }
-      }
-    };
+        if (dirtyPathsRef.current.size === 0 && !activeUiErrorRef.current) {
+          return;
+        }
 
-    try {
-      const saved = await apiReplaceState(
-        targetSessionId,
-        targetMsgId,
-        uiStateVersionRef.current,
-        snapshotState
-      );
-      if (selectedIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMsgId) {
-        uiStateVersionRef.current = saved.version;
-        clearUnchangedDirtyKeys(snapshotState, snapshotDirty);
-      }
-    } catch (err) {
-      if (selectedIdRef.current !== targetSessionId || activeUiMsgIdRef.current !== targetMsgId) {
-        return;
-      }
-      if (isVersionConflictError(err)) {
+        setSavingUiState(true);
+        activeUiErrorRef.current = null;
+        setActiveUiError(null);
+
+        const snapshotState = localUiStateRef.current;
+        const snapshotDirty = new Set(dirtyPathsRef.current);
+
         try {
-          const latest = await apiGetState(targetSessionId, targetMsgId);
-          if (selectedIdRef.current !== targetSessionId || activeUiMsgIdRef.current !== targetMsgId) {
-            return;
-          }
-          const retryDirty = new Set(dirtyPathsRef.current);
-          const merged = mergeDirtyPaths(latest.state, localUiStateRef.current, retryDirty);
-          const retried = await apiReplaceState(targetSessionId, targetMsgId, latest.version, merged);
+          await apiReplaceState(targetSessionId, targetMsgId, snapshotState);
           if (selectedIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMsgId) {
-            uiStateVersionRef.current = retried.version;
-            localUiStateRef.current = merged;
-            setActiveUiState(merged);
-            clearUnchangedDirtyKeys(merged, retryDirty);
+            for (const path of snapshotDirty) {
+              if (isStateValueEqual(getByPath(snapshotState, path), getByPath(localUiStateRef.current, path))) {
+                dirtyPathsRef.current.delete(path);
+              }
+            }
           }
-        } catch (retryErr) {
+        } catch (err) {
           if (selectedIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMsgId) {
-            const msg = toErrorMessage(retryErr);
+            const msg = toErrorMessage(err);
             activeUiErrorRef.current = msg;
             setActiveUiError(msg);
           }
+        } finally {
+          if (selectedIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMsgId) {
+            setSavingUiState(false);
+          }
         }
-      } else {
-        const msg = toErrorMessage(err);
-        activeUiErrorRef.current = msg;
-        setActiveUiError(msg);
-      }
-    } finally {
-      savingStateRef.current = false;
-      if (selectedIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMsgId) {
-        setSavingUiState(false);
-        if (pendingFlushRef.current && dirtyPathsRef.current.size > 0) {
-          pendingFlushRef.current = false;
-          void flushFnRef.current?.();
-        } else {
-          pendingFlushRef.current = false;
-        }
-      } else {
-        pendingFlushRef.current = false;
-      }
-    }
-  }, [cancelDebounceTimer]);
+      });
 
-  useEffect(() => {
-    flushFnRef.current = flushActiveState;
-  }, [flushActiveState]);
+    saveChainRef.current = nextSave;
+    await nextSave;
+  }, [cancelDebounceTimer]);
 
   /**
    * Retries loading `GET /ui` and `GET /state` for the current active UI message when initial
-   * hydration failed (e.g. transient network error). Guards against stale session or UI switches.
+   * hydration failed.
    */
   const reloadActiveUi = useCallback(async (): Promise<void> => {
     const targetSessionId = selectedIdRef.current;
     const targetMsgId = activeUiMsgIdRef.current;
     if (!targetSessionId || !targetMsgId) return;
+    await hydrateUiForMessage(targetSessionId, targetMsgId);
+  }, [hydrateUiForMessage]);
 
-    setLoadingUi(true);
-    activeUiErrorRef.current = null;
-    setActiveUiError(null);
-    try {
-      const [uiRes, stateRes] = await Promise.all([
-        apiGetUi(targetSessionId, targetMsgId),
-        apiGetState(targetSessionId, targetMsgId),
-      ]);
-      if (selectedIdRef.current !== targetSessionId || activeUiMsgIdRef.current !== targetMsgId) {
-        return;
+  const resyncSessionState = useCallback(
+    async (sessionId: string) => {
+      if (selectedIdRef.current !== sessionId) return;
+      try {
+        const synced = await apiListMessages(sessionId);
+        if (selectedIdRef.current !== sessionId) return;
+        setMessages(synced);
+        const latestUiMsg = findLatestUiMessage(synced);
+        if (latestUiMsg) {
+          await hydrateUiForMessage(sessionId, latestUiMsg.id);
+        } else {
+          resetActiveUi();
+        }
+      } catch {
+        // Preserve existing error banner when secondary resync fails.
       }
-      localUiStateRef.current = stateRes.state;
-      uiStateVersionRef.current = stateRes.version;
-      dirtyPathsRef.current.clear();
-      setActiveReactTree(uiRes.reactTree);
-      setActiveUiState(stateRes.state);
-    } catch (err) {
-      if (selectedIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMsgId) {
-        const msg = toErrorMessage(err);
-        activeUiErrorRef.current = msg;
-        setActiveUiError(msg);
-      }
-    } finally {
-      if (selectedIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMsgId) {
-        setLoadingUi(false);
-      }
-    }
-  }, []);
+    },
+    [hydrateUiForMessage, resetActiveUi]
+  );
 
   /**
    * Updates a bound field in local UI state immediately and schedules a debounced `PUT /state`.
@@ -387,7 +354,7 @@ export function useChat() {
    */
   const updateActiveState = useCallback(
     (bindPath: string, value: unknown, kind: StateChangeKind) => {
-      if (!selectedIdRef.current || !activeUiMsgIdRef.current) return;
+      if (!selectedIdRef.current || !activeUiMsgIdRef.current || sendingRef.current) return;
       const nextState = setByPath(localUiStateRef.current, bindPath, value);
       localUiStateRef.current = nextState;
       dirtyPathsRef.current.add(bindPath);
@@ -405,24 +372,24 @@ export function useChat() {
   );
 
   /**
-   * Switches the active chat session and clears any stale error banner.
+   * Switches the active chat session, aborting any running stream and clearing stale errors.
    *
    * @param sessionId - Target session UUID to select.
    */
   const selectSession = useCallback(
     (sessionId: string) => {
       if (sessionId === selectedIdRef.current) return;
+      abortActiveStream();
       resetActiveUi();
       setError(null);
       setLoadingMessages(true);
       setSelectedSessionId(sessionId);
     },
-    [resetActiveUi]
+    [abortActiveStream, resetActiveUi]
   );
 
   /**
-   * Creates a new chat session via REST, selects it immediately, and skips the redundant history fetch.
-   * Ignores overlapping invocations while a create request is already in flight.
+   * Creates a new chat session via REST, selects it immediately, and skips the redundant fetch.
    *
    * @returns Resolves to `true` when a session was created, or `false` on error / duplicate click.
    */
@@ -433,6 +400,7 @@ export function useChat() {
     setError(null);
     try {
       const created = await apiCreateSession();
+      abortActiveStream();
       skipFetchIdRef.current = created.id;
       setSessions((prev) => [created, ...prev]);
       setSelectedSessionId(created.id);
@@ -446,11 +414,10 @@ export function useChat() {
       creatingRef.current = false;
       setCreating(false);
     }
-  }, [resetActiveUi]);
+  }, [abortActiveStream, resetActiveUi]);
 
   /**
-   * Deletes a chat session via REST and selects the next remaining session if the deleted one was active.
-   * Ignores overlapping delete calls while another delete is already in flight.
+   * Deletes a chat session via REST and selects the next remaining session if active.
    *
    * @param sessionId - UUID of the session to delete.
    */
@@ -465,6 +432,7 @@ export function useChat() {
         const nextSessions = sessionsRef.current.filter((s) => s.id !== sessionId);
         setSessions(nextSessions);
         if (selectedIdRef.current === sessionId) {
+          abortActiveStream();
           resetActiveUi();
           const nextId = nextSessions.length > 0 ? nextSessions[0].id : null;
           setSelectedSessionId(nextId);
@@ -477,27 +445,68 @@ export function useChat() {
         setDeletingId(null);
       }
     },
-    [resetActiveUi]
+    [abortActiveStream, resetActiveUi]
+  );
+
+  const applyPersistedUiOrState = useCallback(
+    (
+      uiPayload?: { messageId: string; reactTree: ReactTree } | null,
+      statePayload?: { messageId: string; state: Record<string, unknown> } | null
+    ) => {
+      if (uiPayload) {
+        cancelDebounceTimer();
+        dirtyPathsRef.current.clear();
+        activeUiMsgIdRef.current = uiPayload.messageId;
+        const nextState = statePayload?.state ?? {};
+        localUiStateRef.current = nextState;
+        setActiveUiMessageId(uiPayload.messageId);
+        setActiveReactTree(uiPayload.reactTree);
+        setActiveUiState(nextState);
+        setActiveUiError(null);
+        setLoadingUi(false);
+      } else if (statePayload) {
+        cancelDebounceTimer();
+        dirtyPathsRef.current.clear();
+        localUiStateRef.current = statePayload.state;
+        setActiveUiState(statePayload.state);
+        setActiveUiError(null);
+      }
+    },
+    [cancelDebounceTimer]
   );
 
   /**
-   * Sends a user message in the currently selected session with optimistic UI.
+   * Sends a user message (or UI action) over SSE (`POST /messages/stream`) with automatic
+   * fallback to synchronous `POST /messages` only when `/stream` is unsupported (`404`/`405`).
    *
-   * Flushes any pending local `chat_state` edits first so `/edit-ui` or `/edit-state` commands
-   * always see the user's latest input. Updates the active dynamic UI immediately when the backend
-   * returns `ui` (containing `reactTree`) or `state`.
-   *
-   * @param content - Trimmed message text to send.
-   * @returns `true` if the user message was persisted (keep input cleared), `false` otherwise.
+   * @param content - Trimmed message text (or display label when `action` is supplied).
+   * @param action - Optional declarative UI action payload with latest client state.
+   * @returns `true` if the user turn was persisted (keep composer cleared), `false` otherwise.
    */
   const sendMessage = useCallback(
-    async (content: string): Promise<boolean> => {
+    async (content: string, action?: UiActionPayload): Promise<boolean> => {
       const targetSessionId = selectedIdRef.current;
       if (!targetSessionId || sendingRef.current) return false;
 
-      // Flush pending local state edits before sending so /edit-state or /edit-ui sees fresh DB state.
-      if (dirtyPathsRef.current.size > 0) {
+      sendingRef.current = true;
+      setSending(true);
+      setStreamingText('');
+      setStreamStatus(null);
+      setError(null);
+
+      // Always serialize behind any in-flight PUT /state so DB state cannot overtake this turn.
+      if (action) {
+        cancelDebounceTimer();
+        await saveChainRef.current.catch(() => undefined);
+        dirtyPathsRef.current.clear();
+      } else if (dirtyPathsRef.current.size > 0) {
         await flushActiveState();
+      }
+
+      if (selectedIdRef.current !== targetSessionId) {
+        sendingRef.current = false;
+        setSending(false);
+        return false;
       }
 
       const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -508,110 +517,191 @@ export function useChat() {
         content,
         createdAt: new Date().toISOString(),
       };
-
-      sendingRef.current = true;
-      setSending(true);
-      setError(null);
       setMessages((prev) => [...prev, optimisticUser]);
 
+      const abortController = new AbortController();
+      streamAbortRef.current = abortController;
+      let userPersisted = false;
+      let streamErrorReceived = false;
+
       try {
-        const result = await apiSendMessage(targetSessionId, content);
-        if (selectedIdRef.current === targetSessionId) {
-          setMessages((prev) => [
-            ...prev.filter((m) => m.id !== tempId),
-            result.userMessage,
-            result.aiMessage,
-          ]);
+        await apiStreamMessage(
+          targetSessionId,
+          content,
+          action,
+          (evt) => {
+            if (selectedIdRef.current !== targetSessionId) return;
 
-          if (result.ui) {
-            cancelDebounceTimer();
-            dirtyPathsRef.current.clear();
-            activeUiMsgIdRef.current = result.ui.messageId;
-            const nextState = result.state?.state ?? {};
-            const nextVersion = result.state?.version ?? 0;
-            localUiStateRef.current = nextState;
-            uiStateVersionRef.current = nextVersion;
-            setActiveUiMessageId(result.ui.messageId);
-            setActiveReactTree(result.ui.reactTree);
-            setActiveUiState(nextState);
-            setActiveUiError(null);
-            setLoadingUi(false);
-          } else if (result.state) {
-            cancelDebounceTimer();
-            dirtyPathsRef.current.clear();
-            localUiStateRef.current = result.state.state;
-            uiStateVersionRef.current = result.state.version;
-            setActiveUiState(result.state.state);
-            setActiveUiError(null);
-          }
-        }
-        return true;
-      } catch (err) {
-        setError(toErrorMessage(err));
-
-        if (isLlmPostSaveError(err)) {
-          if (selectedIdRef.current === targetSessionId) {
-            try {
-              const synced = await apiListMessages(targetSessionId);
-              if (selectedIdRef.current === targetSessionId) {
-                setMessages(synced);
+            switch (evt.event) {
+              case 'userMessage': {
+                userPersisted = true;
+                setMessages((prev) => [
+                  ...prev.filter((m) => m.id !== tempId),
+                  evt.data,
+                ]);
+                break;
               }
-            } catch {
-              // Keep existing error banner if sync fails
+              case 'delta': {
+                setStreamingText((prev) => prev + evt.data.text);
+                break;
+              }
+              case 'status': {
+                setStreamStatus(evt.data.phase);
+                break;
+              }
+              case 'createSurface': {
+                cancelDebounceTimer();
+                dirtyPathsRef.current.clear();
+                activeUiMsgIdRef.current = evt.data.surfaceId;
+                setActiveUiMessageId(evt.data.surfaceId);
+                setActiveUiError(null);
+                break;
+              }
+              case 'updateComponents': {
+                cancelDebounceTimer();
+                dirtyPathsRef.current.clear();
+                activeUiMsgIdRef.current = evt.data.ui.messageId;
+                setActiveUiMessageId(evt.data.ui.messageId);
+                setActiveReactTree(evt.data.ui.reactTree);
+                setActiveUiError(null);
+                setLoadingUi(false);
+                break;
+              }
+              case 'updateDataModel': {
+                cancelDebounceTimer();
+                dirtyPathsRef.current.clear();
+                localUiStateRef.current = evt.data.state.state;
+                setActiveUiState(evt.data.state.state);
+                setActiveUiError(null);
+                break;
+              }
+              case 'done': {
+                userPersisted = true;
+                setMessages((prev) => [
+                  ...prev.filter(
+                    (m) => m.id !== tempId && m.id !== evt.data.userMessage.id
+                  ),
+                  evt.data.userMessage,
+                  evt.data.aiMessage,
+                ]);
+                applyPersistedUiOrState(evt.data.ui, evt.data.state);
+                break;
+              }
+              case 'error': {
+                streamErrorReceived = true;
+                setError(evt.data.message || 'Dịch vụ AI gặp sự cố, vui lòng thử lại.');
+                break;
+              }
             }
-          }
-          return true;
+          },
+          abortController.signal
+        );
+
+        return !streamErrorReceived || userPersisted;
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'STREAM_ABORTED') {
+          return userPersisted;
         }
 
-        if (isSessionNotFoundError(err)) {
+        // Fall back to synchronous POST /messages only when /stream endpoint is absent (404/405).
+        if (err instanceof ApiError && (err.status === 404 || err.status === 405) && !userPersisted) {
           try {
-            const refreshed = await apiListSessions();
-            setSessions(refreshed);
-            resetActiveUi();
-            const nextId = refreshed.length > 0 ? refreshed[0].id : null;
-            setSelectedSessionId(nextId);
-            if (!nextId) setMessages([]);
-          } catch {
-            // Ignore secondary refresh error
+            const result = await apiSendMessage(targetSessionId, content, action);
+            if (selectedIdRef.current === targetSessionId) {
+              setMessages((prev) => [
+                ...prev.filter((m) => m.id !== tempId),
+                result.userMessage,
+                result.aiMessage,
+              ]);
+              applyPersistedUiOrState(result.ui, result.state);
+            }
+            return true;
+          } catch (fallbackErr) {
+            err = fallbackErr;
           }
-          return false;
         }
 
         if (selectedIdRef.current === targetSessionId) {
+          setError(toErrorMessage(err));
+
+          if (err instanceof ApiError && err.code === 'STREAM_INTERRUPTED') {
+            await resyncSessionState(targetSessionId);
+            return true;
+          }
+
+          if (isStaleUiError(err)) {
+            await resyncSessionState(targetSessionId);
+            return false;
+          }
+
+          if (isLlmPostSaveError(err) || userPersisted) {
+            await resyncSessionState(targetSessionId);
+            return true;
+          }
+
+          if (isSessionNotFoundError(err)) {
+            try {
+              const refreshed = await apiListSessions();
+              setSessions(refreshed);
+              resetActiveUi();
+              const nextId = refreshed.length > 0 ? refreshed[0].id : null;
+              setSelectedSessionId(nextId);
+              if (!nextId) setMessages([]);
+            } catch {
+              // Ignore secondary refresh error
+            }
+            return false;
+          }
+
           setMessages((prev) => prev.filter((m) => m.id !== tempId));
         }
         return false;
       } finally {
+        if (streamAbortRef.current === abortController) {
+          streamAbortRef.current = null;
+        }
+        if (selectedIdRef.current === targetSessionId) {
+          setStreamingText('');
+          setStreamStatus(null);
+        }
         sendingRef.current = false;
         setSending(false);
       }
     },
-    [cancelDebounceTimer, flushActiveState, resetActiveUi]
+    [applyPersistedUiOrState, cancelDebounceTimer, flushActiveState, resetActiveUi, resyncSessionState]
   );
 
   /**
-   * Handles a declarative button action from `<DynamicUiRenderer />` by flushing local state first
-   * and sending a safe, human-readable chat message (no dynamic code execution).
+   * Handles a declarative button click from `<DynamicUiRenderer />`, passing component ID,
+   * action metadata, and the latest client state directly to the backend action loop.
    *
+   * @param sourceComponentId - Node ID of the pressed button in `reactTree`.
    * @param action - Optional declarative action metadata from the button node.
    * @param fallbackLabel - Visible button label used when action metadata is omitted.
    */
   const triggerUiAction = useCallback(
-    async (action: ReactUiAction | undefined, fallbackLabel: string): Promise<void> => {
-      await flushActiveState();
-      const payloadText =
-        typeof action?.payload === 'object' &&
-        action.payload !== null &&
-        typeof (action.payload as { text?: unknown }).text === 'string'
-          ? (action.payload as { text: string }).text.trim()
-          : '';
-      const messageText =
-        payloadText.length > 0
-          ? payloadText
-          : `Thực hiện hành động: ${action?.name ?? fallbackLabel}`;
-      await sendMessage(messageText);
+    async (
+      sourceComponentId: string,
+      action: ReactUiAction | undefined,
+      fallbackLabel: string
+    ): Promise<void> => {
+      const targetMsgId = activeUiMsgIdRef.current;
+      if (!targetMsgId || sendingRef.current) return;
+
+      cancelDebounceTimer();
+      await saveChainRef.current.catch(() => undefined);
+
+      const actionName = action?.name?.trim() || fallbackLabel;
+      const displayLabel = `▶ ${fallbackLabel}`;
+      await sendMessage(displayLabel, {
+        messageId: targetMsgId,
+        sourceComponentId,
+        name: actionName,
+        state: localUiStateRef.current,
+        ...(action?.payload !== undefined ? { payload: action.payload } : {}),
+      });
     },
-    [flushActiveState, sendMessage]
+    [cancelDebounceTimer, sendMessage]
   );
 
   const selectedSession = sessions.find((s) => s.id === selectedSessionId) ?? null;
@@ -638,6 +728,8 @@ export function useChat() {
     creating,
     deletingId,
     sending,
+    streamingText: selectedSessionId ? streamingText : '',
+    streamStatus: selectedSessionId ? streamStatus : null,
     error,
     clearError: () => setError(null),
     selectSession,

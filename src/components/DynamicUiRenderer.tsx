@@ -21,9 +21,14 @@ export type StateChangeKind = 'text' | 'discrete';
 export interface DynamicUiRendererProps {
   node: ReactUiNode;
   state: Record<string, unknown>;
+  disabled?: boolean;
   onChangeState: (bindPath: string, value: unknown, kind: StateChangeKind) => void;
   onFlushState: () => void;
-  onAction: (action: ReactUiAction | undefined, fallbackLabel: string) => void;
+  onAction: (
+    sourceComponentId: string,
+    action: ReactUiAction | undefined,
+    fallbackLabel: string
+  ) => void;
 }
 
 function asString(value: unknown): string | undefined {
@@ -149,6 +154,7 @@ function SelectField({
 export function DynamicUiRenderer({
   node,
   state,
+  disabled = false,
   onChangeState,
   onFlushState,
   onAction,
@@ -162,6 +168,7 @@ export function DynamicUiRenderer({
         key={child.id}
         node={child}
         state={state}
+        disabled={disabled}
         onChangeState={onChangeState}
         onFlushState={onFlushState}
         onAction={onAction}
@@ -222,7 +229,7 @@ export function DynamicUiRenderer({
       const placeholder = asString(props.placeholder);
       const multiline = asBoolean(props.multiline) ?? false;
       const secureTextEntry = asBoolean(props.secureTextEntry) ?? false;
-      const editable = asBoolean(props.editable) ?? true;
+      const editable = (asBoolean(props.editable) ?? true) && !disabled;
       const maxLength = asNumber(props.maxLength);
       const keyboardType = asString(props.keyboardType) as KeyboardTypeOptions | undefined;
       const stringValue =
@@ -259,7 +266,7 @@ export function DynamicUiRenderer({
 
     case 'button': {
       const label = asString(props.label) ?? node.action?.name ?? 'Thực hiện';
-      const disabled = asBoolean(props.disabled) ?? false;
+      const buttonDisabled = (asBoolean(props.disabled) ?? false) || disabled;
       const variant = asString(props.variant);
       const buttonVariantStyle =
         variant === 'secondary'
@@ -279,11 +286,11 @@ export function DynamicUiRenderer({
           style={[
             styles.buttonBase,
             buttonVariantStyle,
-            disabled && styles.disabledControl,
+            buttonDisabled && styles.disabledControl,
             asStyle<ViewStyle>(props.style),
           ]}
-          disabled={disabled}
-          onPress={() => onAction(node.action, label)}
+          disabled={buttonDisabled}
+          onPress={() => onAction(node.id, node.action, label)}
         >
           <Text style={[styles.buttonText, textVariantStyle]}>{label}</Text>
         </Pressable>
@@ -292,7 +299,7 @@ export function DynamicUiRenderer({
 
     case 'switch': {
       const label = asString(props.label);
-      const disabled = asBoolean(props.disabled) ?? false;
+      const switchDisabled = (asBoolean(props.disabled) ?? false) || disabled;
       const checked = Boolean(boundValue);
 
       return (
@@ -300,7 +307,7 @@ export function DynamicUiRenderer({
           {label ? <Text style={styles.switchLabel}>{label}</Text> : null}
           <Switch
             value={checked}
-            disabled={disabled}
+            disabled={switchDisabled}
             trackColor={{ false: '#cbd5e1', true: '#4f46e5' }}
             thumbColor="#ffffff"
             onValueChange={(nextVal) => {
@@ -321,7 +328,7 @@ export function DynamicUiRenderer({
         <SelectField
           label={asString(props.label)}
           placeholder={asString(props.placeholder)}
-          disabled={asBoolean(props.disabled)}
+          disabled={(asBoolean(props.disabled) ?? false) || disabled}
           options={options}
           selectedValue={selectedValue}
           customStyle={asStyle<ViewStyle>(props.style)}

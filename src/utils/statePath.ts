@@ -80,33 +80,6 @@ export function setByPath(
 }
 
 /**
- * Merges locally modified (dirty) binding paths onto the latest server state during
- * `409 VERSION_CONFLICT` recovery.
- *
- * Uses a local-wins policy strictly for keys the user actively edited while preserving every
- * other key updated on the server (e.g. by `/edit-state`).
- *
- * @param serverState - Latest state object fetched from `GET /state`.
- * @param localState - Current local state containing unsaved user edits.
- * @param dirtyPaths - Set of dot-separated paths edited locally since the last successful save.
- * @returns Merged state object ready to retry `PUT /state`.
- */
-export function mergeDirtyPaths(
-  serverState: Record<string, unknown>,
-  localState: Record<string, unknown>,
-  dirtyPaths: ReadonlySet<string>
-): Record<string, unknown> {
-  let merged: Record<string, unknown> = { ...serverState };
-  for (const path of dirtyPaths) {
-    const localVal = getByPath(localState, path);
-    if (localVal !== undefined) {
-      merged = setByPath(merged, path, localVal);
-    }
-  }
-  return merged;
-}
-
-/**
  * Compares two JSON-compatible state values for equality so in-flight saves only clear dirty keys
  * that have not been edited again while the network request was running.
  *

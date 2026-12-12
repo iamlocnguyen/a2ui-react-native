@@ -5,10 +5,15 @@ import { DynamicUiRenderer, StateChangeKind } from './DynamicUiRenderer';
 
 export interface ActiveUiPanelProps {
   activeUi: ActiveUiView | null;
+  busy?: boolean;
   onChangeState: (bindPath: string, value: unknown, kind: StateChangeKind) => void;
   onFlushState: () => void;
   onReload: () => void;
-  onAction: (action: ReactUiAction | undefined, fallbackLabel: string) => void;
+  onAction: (
+    sourceComponentId: string,
+    action: ReactUiAction | undefined,
+    fallbackLabel: string
+  ) => void;
 }
 
 /**
@@ -24,6 +29,7 @@ export interface ActiveUiPanelProps {
  */
 export function ActiveUiPanel({
   activeUi,
+  busy = false,
   onChangeState,
   onFlushState,
   onReload,
@@ -42,7 +48,12 @@ export function ActiveUiPanel({
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Giao diện tương tác</Text>
         {activeUi ? (
-          activeUi.loading ? (
+          busy ? (
+            <View style={[styles.statusPill, styles.statusPillLoading]}>
+              <ActivityIndicator size="small" color="#4f46e5" />
+              <Text style={styles.statusLoadingText}>AI đang xử lý...</Text>
+            </View>
+          ) : activeUi.loading ? (
             <View style={[styles.statusPill, styles.statusPillLoading]}>
               <ActivityIndicator size="small" color="#4f46e5" />
               <Text style={styles.statusLoadingText}>Đang tải...</Text>
@@ -82,8 +93,8 @@ export function ActiveUiPanel({
             </View>
             <Text style={styles.emptyTitle}>Chưa có giao diện động</Text>
             <Text style={styles.emptyDescription}>
-              Gửi lệnh /edit-ui trong khung chat để AI tạo giao diện mới tại đây. Khi có bản mới,
-              giao diện cũ sẽ tự động được thay thế.
+              Trò chuyện tự nhiên (ví dụ &ldquo;Tạo form đặt vé&rdquo;) hoặc dùng /edit-ui để AI dựng
+              giao diện tại đây. Khi có bản mới, giao diện cũ sẽ tự động được thay thế.
             </Text>
           </View>
         ) : activeUi.loading && !activeUi.reactTree ? (
@@ -97,6 +108,7 @@ export function ActiveUiPanel({
               key={activeUi.messageId}
               node={activeUi.reactTree.root}
               state={activeUi.state}
+              disabled={busy}
               onChangeState={onChangeState}
               onFlushState={onFlushState}
               onAction={onAction}
