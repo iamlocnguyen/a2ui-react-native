@@ -68,6 +68,16 @@ export interface StateResponse {
   updatedAt: string;
 }
 
+export interface SavedUiResponse {
+  id: string;
+  sourceMessageId: string;
+  prompt: string;
+  normalizedPrompt: string;
+  prompts: string[];
+  hasLiveQuery: boolean;
+  updatedAt: string;
+}
+
 export interface UiActionPayload {
   messageId: string;
   sourceComponentId: string;
@@ -483,6 +493,26 @@ export function replaceState(
     {
       method: 'PUT',
       body: JSON.stringify({ state }),
+    }
+  );
+}
+
+/**
+ * Saves the variable-bound UI template attached to an AI message so future identical prompts
+ * replay the layout with live database variables.
+ *
+ * @param sessionId - Owning chat session UUID.
+ * @param messageId - AI message UUID carrying the UI.
+ * @returns Saved UI template metadata.
+ */
+export function saveUiTemplate(
+  sessionId: string,
+  messageId: string
+): Promise<SavedUiResponse> {
+  return requestJson<SavedUiResponse>(
+    `/api/chat-sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/save-ui`,
+    {
+      method: 'POST',
     }
   );
 }

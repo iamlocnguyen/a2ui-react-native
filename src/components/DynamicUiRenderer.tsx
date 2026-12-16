@@ -73,6 +73,26 @@ function isSafeHttpUri(uri: string | undefined): uri is string {
   return Boolean(uri && (uri.startsWith('https://') || uri.startsWith('http://')));
 }
 
+function interpolateStateText(
+  template: string,
+  state: Record<string, unknown>,
+  boundValue: unknown
+): string {
+  let result = template;
+  if (result.includes('{v}')) {
+    const formattedBound =
+      boundValue !== undefined && boundValue !== null ? String(boundValue) : '';
+    result = result.replaceAll('{v}', formattedBound);
+  }
+  return result.replace(/\{\{?([A-Za-z_][A-Za-z0-9_.]*)\}?\}/g, (match, path: string) => {
+    const val = getByPath(state, path);
+    if (val !== undefined && val !== null) {
+      return String(val);
+    }
+    return path.startsWith('item.') ? '' : match;
+  });
+}
+
 interface SelectFieldProps {
   label?: string;
   placeholder?: string;
@@ -185,7 +205,8 @@ export function DynamicUiRenderer({
       return <View style={[styles.row, asStyle<ViewStyle>(props.style)]}>{renderChildren()}</View>;
 
     case 'card': {
-      const title = asString(props.title);
+      const rawTitle = asString(props.title);
+      const title = rawTitle !== undefined ? interpolateStateText(rawTitle, state, boundValue) : undefined;
       return (
         <View style={[styles.card, asStyle<ViewStyle>(props.style)]}>
           {title ? <Text style={styles.cardTitle}>{title}</Text> : null}
@@ -194,17 +215,53 @@ export function DynamicUiRenderer({
       );
     }
 
-    case 'list':
+    case 'list': {
+      if (node.bind && Array.isArray(boundValue)) {
+        if (boundValue.length === 0) {
+          return (
+            <View style={[styles.list, asStyle<ViewStyle>(props.style)]}>
+              <Text style={styles.textCaption}>Không có dữ liệu</Text>
+            </View>
+          );
+        }
+        return (
+          <View style={[styles.list, asStyle<ViewStyle>(props.style)]}>
+            {boundValue.map((itemVal, idx) => {
+              const rowState: Record<string, unknown> = {
+                ...state,
+                item: itemVal,
+                index: idx,
+              };
+              return (
+                <View key={`${node.id}-${idx}`} style={styles.listRow}>
+                  {node.children.map((child) => (
+                    <DynamicUiRenderer
+                      key={`${child.id}-${idx}`}
+                      node={child}
+                      state={rowState}
+                      disabled={disabled}
+                      onChangeState={onChangeState}
+                      onFlushState={onFlushState}
+                      onAction={onAction}
+                    />
+                  ))}
+                </View>
+              );
+            })}
+          </View>
+        );
+      }
       return <View style={[styles.list, asStyle<ViewStyle>(props.style)]}>{renderChildren()}</View>;
+    }
 
     case 'text': {
       const staticText = asString(props.text);
+      const formattedBound =
+        boundValue !== undefined && boundValue !== null ? String(boundValue) : '';
       const displayText =
         staticText !== undefined
-          ? staticText
-          : boundValue !== undefined && boundValue !== null
-            ? String(boundValue)
-            : '';
+          ? interpolateStateText(staticText, state, boundValue)
+          : formattedBound;
       const variant = asString(props.variant);
       const variantStyle =
         variant === 'title'
@@ -281,6 +338,22 @@ export function DynamicUiRenderer({
           ? styles.buttonTextDark
           : styles.buttonTextLight;
 
+      const effectiveAction: ReactUiAction | undefined =
+        state.item !== undefined
+          ? {
+              name: node.action?.name ?? label,
+              payload: {
+                ...(typeof node.action?.payload === 'object' &&
+                node.action.payload !== null &&
+                !Array.isArray(node.action.payload)
+                  ? (node.action.payload as Record<string, unknown>)
+                  : {}),
+                rowItem: state.item,
+                rowIndex: state.index,
+              },
+            }
+          : node.action;
+
       return (
         <Pressable
           style={[
@@ -290,7 +363,7 @@ export function DynamicUiRenderer({
             asStyle<ViewStyle>(props.style),
           ]}
           disabled={buttonDisabled}
-          onPress={() => onAction(node.id, node.action, label)}
+          onPress={() => onAction(node.id, effectiveAction, label)}
         >
           <Text style={[styles.buttonText, textVariantStyle]}>{label}</Text>
         </Pressable>
@@ -392,6 +465,10 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   list: {
+    flexDirection: 'column',
+    gap: 8,
+  },
+  listRow: {
     flexDirection: 'column',
     gap: 8,
   },

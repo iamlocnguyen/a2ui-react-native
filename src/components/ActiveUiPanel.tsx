@@ -1,127 +1,545 @@
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ActiveUiView } from '../hooks/useChat';
-import { ReactUiAction } from '../services/chatApi';
+import {
+  ReactTree,
+  ReactUiAction,
+  StateResponse,
+  UiResponse,
+  getState as apiGetState,
+  getUi as apiGetUi,
+  replaceState as apiReplaceState,
+  saveUiTemplate as apiSaveUiTemplate,
+} from '../services/chatApi';
+import { getByPath, isStateValueEqual, setByPath } from '../utils/statePath';
 import { DynamicUiRenderer, StateChangeKind } from './DynamicUiRenderer';
 
+const TEXT_DEBOUNCE_MS = 400;
+const DISCRETE_DEBOUNCE_MS = 180;
+
+export interface ActiveUiView {
+  messageId: string;
+  reactTree: ReactTree | null;
+  state: Record<string, unknown>;
+  loading: boolean;
+  saving: boolean;
+  error: string | null;
+}
+
+export interface ActiveUiStatus {
+  hasUi: boolean;
+  loading: boolean;
+  saving: boolean;
+  error: string | null;
+}
+
+export interface ActiveUiPanelHandle {
+  hydrateMessage: (sessionId: string, messageId: string) => Promise<void>;
+  applyStreamSurface: (surfaceId: string) => void;
+  applyStreamComponents: (ui: UiResponse) => void;
+  applyStreamDataModel: (state: StateResponse) => void;
+  applyPersisted: (
+    uiPayload?: { messageId: string; reactTree: ReactTree } | null,
+    statePayload?: { messageId: string; state: Record<string, unknown> } | null
+  ) => void;
+  reset: () => void;
+  flushBeforeMessage: () => Promise<void>;
+  prepareActionPayload: () => Promise<{ messageId: string; state: Record<string, unknown> } | null>;
+}
+
 export interface ActiveUiPanelProps {
-  activeUi: ActiveUiView | null;
+  sessionId: string | null;
   busy?: boolean;
-  onChangeState: (bindPath: string, value: unknown, kind: StateChangeKind) => void;
-  onFlushState: () => void;
-  onReload: () => void;
   onAction: (
     sourceComponentId: string,
     action: ReactUiAction | undefined,
     fallbackLabel: string
   ) => void;
+  onClose?: () => void;
+  onStatusChange?: (status: ActiveUiStatus) => void;
+}
+
+function toErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : 'Đã xảy ra lỗi không xác định.';
 }
 
 /**
- * Dedicated fixed dynamic-UI region that mounts the latest backend-returned `reactTree` and live
- * `chat_state`.
+ * Self-contained dynamic-UI panel owning active `chat_ui`/`chat_state` hydration (`GET /ui`,
+ * `GET /state`), local-first editing, serialized Last-Write-Wins `PUT /state` syncing, and
+ * rendering the latest backend `reactTree` cleanly via `key={activeUi.messageId}`.
  *
- * Whenever the backend returns a newer UI (`activeUi.messageId` changes), React unmounts the old
- * `<DynamicUiRenderer />` and mounts the replacement cleanly via `key={activeUi.messageId}`.
- * When no UI exists in the current session, displays a clean placeholder waiting for `/edit-ui`.
+ * Exposes {@link ActiveUiPanelHandle} so `ChatPanel` can push SSE UI/state updates and flush
+ * pending edits before sending messages or actions.
  *
- * @param props - Current active UI view (or `null` when empty) and state/sync/action callbacks.
+ * @param props - Active `sessionId`, `busy` lock flag, action callback, and optional close/status hooks.
  * @returns Full-height interactive UI canvas region.
  */
-export function ActiveUiPanel({
-  activeUi,
-  busy = false,
-  onChangeState,
-  onFlushState,
-  onReload,
-  onAction,
-}: ActiveUiPanelProps) {
-  const handleRetry = () => {
-    if (activeUi && !activeUi.reactTree) {
-      onReload();
-    } else {
-      onFlushState();
-    }
-  };
+export const ActiveUiPanel = forwardRef<ActiveUiPanelHandle, ActiveUiPanelProps>(
+  function ActiveUiPanel(
+    { sessionId, busy = false, onAction, onClose, onStatusChange },
+    ref
+  ) {
+    const [activeUi, setActiveUi] = useState<ActiveUiView | null>(null);
+    const [savingTemplate, setSavingTemplate] = useState(false);
+    const [savedTemplateInfo, setSavedTemplateInfo] = useState<{
+      messageId: string;
+      promptCount: number;
+    } | null>(null);
 
-  return (
-    <View style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Giao diện tương tác</Text>
-        {activeUi ? (
-          busy ? (
-            <View style={[styles.statusPill, styles.statusPillLoading]}>
-              <ActivityIndicator size="small" color="#4f46e5" />
-              <Text style={styles.statusLoadingText}>AI đang xử lý...</Text>
-            </View>
-          ) : activeUi.loading ? (
-            <View style={[styles.statusPill, styles.statusPillLoading]}>
-              <ActivityIndicator size="small" color="#4f46e5" />
-              <Text style={styles.statusLoadingText}>Đang tải...</Text>
-            </View>
-          ) : activeUi.saving ? (
-            <View style={[styles.statusPill, styles.statusPillSaving]}>
-              <View style={[styles.statusDot, styles.statusDotSaving]} />
-              <Text style={styles.statusSavingText}>Đang lưu...</Text>
-            </View>
-          ) : (
-            <View style={[styles.statusPill, styles.statusPillSaved]}>
-              <View style={[styles.statusDot, styles.statusDotSaved]} />
-              <Text style={styles.statusSavedText}>Đã đồng bộ</Text>
-            </View>
-          )
-        ) : null}
-      </View>
+    const sessionIdRef = useRef<string | null>(sessionId);
+    const busyRef = useRef(busy);
+    const activeUiMsgIdRef = useRef<string | null>(null);
+    const localUiStateRef = useRef<Record<string, unknown>>({});
+    const dirtyPathsRef = useRef<Set<string>>(new Set());
+    const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+    const activeUiErrorRef = useRef<string | null>(null);
+    const hydrateEpochRef = useRef(0);
+    const onStatusChangeRef = useRef(onStatusChange);
 
-      {activeUi?.error ? (
-        <View style={styles.errorRow}>
-          <Text style={styles.errorText}>{activeUi.error}</Text>
-          <Pressable style={styles.retryButton} onPress={handleRetry}>
-            <Text style={styles.retryText}>Thử lại</Text>
-          </Pressable>
+    useEffect(() => {
+      sessionIdRef.current = sessionId;
+    }, [sessionId]);
+
+    useEffect(() => {
+      busyRef.current = busy;
+    }, [busy]);
+
+    useEffect(() => {
+      onStatusChangeRef.current = onStatusChange;
+    }, [onStatusChange]);
+
+    const cancelDebounceTimer = useCallback(() => {
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    }, []);
+
+    const reset = useCallback(() => {
+      cancelDebounceTimer();
+      hydrateEpochRef.current += 1;
+      activeUiMsgIdRef.current = null;
+      localUiStateRef.current = {};
+      dirtyPathsRef.current.clear();
+      activeUiErrorRef.current = null;
+      setActiveUi(null);
+    }, [cancelDebounceTimer]);
+
+    useEffect(() => {
+      return () => {
+        cancelDebounceTimer();
+      };
+    }, [cancelDebounceTimer]);
+
+    useEffect(() => {
+      onStatusChangeRef.current?.({
+        hasUi: Boolean(sessionId && activeUi),
+        loading: activeUi?.loading ?? false,
+        saving: activeUi?.saving ?? false,
+        error: activeUi?.error ?? null,
+      });
+    }, [sessionId, activeUi]);
+
+    const hydrateMessage = useCallback(
+      async (targetSessionId: string, messageId: string): Promise<void> => {
+        const myEpoch = ++hydrateEpochRef.current;
+        cancelDebounceTimer();
+        dirtyPathsRef.current.clear();
+        activeUiMsgIdRef.current = messageId;
+        localUiStateRef.current = {};
+        activeUiErrorRef.current = null;
+        setActiveUi({
+          messageId,
+          reactTree: null,
+          state: {},
+          loading: true,
+          saving: false,
+          error: null,
+        });
+
+        try {
+          const [uiRes, stateRes] = await Promise.all([
+            apiGetUi(targetSessionId, messageId),
+            apiGetState(targetSessionId, messageId),
+          ]);
+          if (myEpoch !== hydrateEpochRef.current || sessionIdRef.current !== targetSessionId) {
+            return;
+          }
+          activeUiMsgIdRef.current = uiRes.messageId;
+          localUiStateRef.current = stateRes.state;
+          dirtyPathsRef.current.clear();
+          activeUiErrorRef.current = null;
+          setActiveUi({
+            messageId: uiRes.messageId,
+            reactTree: uiRes.reactTree,
+            state: stateRes.state,
+            loading: false,
+            saving: false,
+            error: null,
+          });
+        } catch (err) {
+          if (myEpoch === hydrateEpochRef.current && sessionIdRef.current === targetSessionId) {
+            const msg = toErrorMessage(err);
+            activeUiErrorRef.current = msg;
+            setActiveUi((prev) =>
+              prev
+                ? { ...prev, loading: false, error: msg }
+                : {
+                    messageId,
+                    reactTree: null,
+                    state: {},
+                    loading: false,
+                    saving: false,
+                    error: msg,
+                  }
+            );
+          }
+        }
+      },
+      [cancelDebounceTimer]
+    );
+
+    const flushState = useCallback(async (): Promise<void> => {
+      cancelDebounceTimer();
+      const targetSessionId = sessionIdRef.current;
+      const targetMsgId = activeUiMsgIdRef.current;
+      if (!targetSessionId || !targetMsgId) return;
+      if (dirtyPathsRef.current.size === 0 && !activeUiErrorRef.current) {
+        await saveChainRef.current.catch(() => undefined);
+        return;
+      }
+
+      const nextSave = saveChainRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (sessionIdRef.current !== targetSessionId || activeUiMsgIdRef.current !== targetMsgId) {
+            return;
+          }
+          if (dirtyPathsRef.current.size === 0 && !activeUiErrorRef.current) {
+            return;
+          }
+
+          activeUiErrorRef.current = null;
+          setActiveUi((prev) =>
+            prev?.messageId === targetMsgId ? { ...prev, saving: true, error: null } : prev
+          );
+
+          const snapshotState = localUiStateRef.current;
+          const snapshotDirty = new Set(dirtyPathsRef.current);
+
+          try {
+            await apiReplaceState(targetSessionId, targetMsgId, snapshotState);
+            if (sessionIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMsgId) {
+              for (const path of snapshotDirty) {
+                if (
+                  isStateValueEqual(
+                    getByPath(snapshotState, path),
+                    getByPath(localUiStateRef.current, path)
+                  )
+                ) {
+                  dirtyPathsRef.current.delete(path);
+                }
+              }
+            }
+          } catch (err) {
+            if (sessionIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMsgId) {
+              const msg = toErrorMessage(err);
+              activeUiErrorRef.current = msg;
+              setActiveUi((prev) =>
+                prev?.messageId === targetMsgId ? { ...prev, error: msg } : prev
+              );
+            }
+          } finally {
+            if (sessionIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMsgId) {
+              setActiveUi((prev) =>
+                prev?.messageId === targetMsgId ? { ...prev, saving: false } : prev
+              );
+            }
+          }
+        });
+
+      saveChainRef.current = nextSave;
+      await nextSave;
+    }, [cancelDebounceTimer]);
+
+    const handleChangeState = useCallback(
+      (bindPath: string, value: unknown, kind: StateChangeKind) => {
+        if (!sessionIdRef.current || !activeUiMsgIdRef.current || busyRef.current) return;
+        const nextState = setByPath(localUiStateRef.current, bindPath, value);
+        localUiStateRef.current = nextState;
+        dirtyPathsRef.current.add(bindPath);
+        activeUiErrorRef.current = null;
+        setActiveUi((prev) => (prev ? { ...prev, state: nextState, error: null } : prev));
+
+        cancelDebounceTimer();
+        const delay = kind === 'text' ? TEXT_DEBOUNCE_MS : DISCRETE_DEBOUNCE_MS;
+        debounceTimerRef.current = setTimeout(() => {
+          debounceTimerRef.current = null;
+          void flushState();
+        }, delay);
+      },
+      [cancelDebounceTimer, flushState]
+    );
+
+    const handleRetry = () => {
+      if (!activeUi || !sessionIdRef.current) return;
+      if (!activeUi.reactTree) {
+        void hydrateMessage(sessionIdRef.current, activeUi.messageId);
+      } else {
+        void flushState();
+      }
+    };
+
+    const handleSaveTemplate = async () => {
+      const targetSessionId = sessionIdRef.current;
+      if (!targetSessionId || !activeUi || !activeUi.reactTree || busyRef.current || savingTemplate) {
+        return;
+      }
+      const targetMessageId = activeUi.messageId;
+      setSavingTemplate(true);
+      try {
+        const res = await apiSaveUiTemplate(targetSessionId, targetMessageId);
+        if (sessionIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMessageId) {
+          setSavedTemplateInfo({
+            messageId: targetMessageId,
+            promptCount: Array.isArray(res.prompts) ? res.prompts.length : 1,
+          });
+        }
+      } catch (err) {
+        const msg = toErrorMessage(err);
+        if (sessionIdRef.current === targetSessionId && activeUiMsgIdRef.current === targetMessageId) {
+          activeUiErrorRef.current = msg;
+          setActiveUi((prev) =>
+            prev?.messageId === targetMessageId ? { ...prev, error: msg } : prev
+          );
+        }
+      } finally {
+        setSavingTemplate(false);
+      }
+    };
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        hydrateMessage,
+        applyStreamSurface: (surfaceId: string) => {
+          cancelDebounceTimer();
+          dirtyPathsRef.current.clear();
+          activeUiMsgIdRef.current = surfaceId;
+          activeUiErrorRef.current = null;
+          setActiveUi((prev) =>
+            prev
+              ? { ...prev, messageId: surfaceId, error: null }
+              : {
+                  messageId: surfaceId,
+                  reactTree: null,
+                  state: {},
+                  loading: false,
+                  saving: false,
+                  error: null,
+                }
+          );
+        },
+        applyStreamComponents: (ui: UiResponse) => {
+          cancelDebounceTimer();
+          dirtyPathsRef.current.clear();
+          activeUiMsgIdRef.current = ui.messageId;
+          activeUiErrorRef.current = null;
+          setActiveUi({
+            messageId: ui.messageId,
+            reactTree: ui.reactTree,
+            state: localUiStateRef.current,
+            loading: false,
+            saving: false,
+            error: null,
+          });
+        },
+        applyStreamDataModel: (stateRes: StateResponse) => {
+          cancelDebounceTimer();
+          dirtyPathsRef.current.clear();
+          localUiStateRef.current = stateRes.state;
+          activeUiErrorRef.current = null;
+          setActiveUi((prev) =>
+            prev ? { ...prev, state: stateRes.state, error: null } : prev
+          );
+        },
+        applyPersisted: (uiPayload, statePayload) => {
+          if (uiPayload) {
+            cancelDebounceTimer();
+            dirtyPathsRef.current.clear();
+            activeUiMsgIdRef.current = uiPayload.messageId;
+            const nextState = statePayload?.state ?? {};
+            localUiStateRef.current = nextState;
+            activeUiErrorRef.current = null;
+            setActiveUi({
+              messageId: uiPayload.messageId,
+              reactTree: uiPayload.reactTree,
+              state: nextState,
+              loading: false,
+              saving: false,
+              error: null,
+            });
+          } else if (statePayload) {
+            cancelDebounceTimer();
+            dirtyPathsRef.current.clear();
+            localUiStateRef.current = statePayload.state;
+            activeUiErrorRef.current = null;
+            setActiveUi((prev) =>
+              prev ? { ...prev, state: statePayload.state, error: null } : prev
+            );
+          }
+        },
+        reset,
+        flushBeforeMessage: async () => {
+          if (dirtyPathsRef.current.size > 0) {
+            await flushState();
+          }
+        },
+        prepareActionPayload: async () => {
+          const targetMsgId = activeUiMsgIdRef.current;
+          if (!targetMsgId || busyRef.current) return null;
+          cancelDebounceTimer();
+          await saveChainRef.current.catch(() => undefined);
+          dirtyPathsRef.current.clear();
+          return {
+            messageId: targetMsgId,
+            state: localUiStateRef.current,
+          };
+        },
+      }),
+      [cancelDebounceTimer, flushState, hydrateMessage, reset]
+    );
+
+    const visibleUi = sessionId ? activeUi : null;
+    const isTemplateSaved = Boolean(visibleUi && savedTemplateInfo?.messageId === visibleUi.messageId);
+
+    return (
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            Giao diện
+          </Text>
+          <View style={styles.headerActions}>
+            {visibleUi && visibleUi.reactTree && !visibleUi.loading ? (
+              <Pressable
+                style={[
+                  styles.saveTemplateButton,
+                  isTemplateSaved && styles.saveTemplateButtonSaved,
+                  (busy || savingTemplate) && styles.saveTemplateButtonDisabled,
+                ]}
+                disabled={busy || savingTemplate}
+                onPress={() => void handleSaveTemplate()}
+                accessibilityRole="button"
+                accessibilityLabel="Lưu giao diện mẫu"
+              >
+                <Text
+                  style={[
+                    styles.saveTemplateButtonText,
+                    isTemplateSaved && styles.saveTemplateButtonTextSaved,
+                  ]}
+                >
+                  {savingTemplate
+                    ? 'Đang lưu mẫu...'
+                    : isTemplateSaved
+                      ? `✓ Đã lưu (${savedTemplateInfo?.promptCount ?? 1} câu)`
+                      : 'Lưu giao diện'}
+                </Text>
+              </Pressable>
+            ) : null}
+            {visibleUi ? (
+              busy ? (
+                <View style={[styles.statusPill, styles.statusPillLoading]}>
+                  <ActivityIndicator size="small" color="#4f46e5" />
+                  <Text style={styles.statusLoadingText}>AI đang xử lý...</Text>
+                </View>
+              ) : visibleUi.loading ? (
+                <View style={[styles.statusPill, styles.statusPillLoading]}>
+                  <ActivityIndicator size="small" color="#4f46e5" />
+                  <Text style={styles.statusLoadingText}>Đang tải...</Text>
+                </View>
+              ) : visibleUi.saving ? (
+                <View style={[styles.statusPill, styles.statusPillSaving]}>
+                  <View style={[styles.statusDot, styles.statusDotSaving]} />
+                  <Text style={styles.statusSavingText}>Đang lưu...</Text>
+                </View>
+              ) : (
+                <View style={[styles.statusPill, styles.statusPillSaved]}>
+                  <View style={[styles.statusDot, styles.statusDotSaved]} />
+                  <Text style={styles.statusSavedText}>Đã đồng bộ</Text>
+                </View>
+              )
+            ) : null}
+            {onClose ? (
+              <Pressable
+                style={styles.closeButton}
+                onPress={onClose}
+                accessibilityRole="button"
+                accessibilityLabel="Đóng giao diện tương tác"
+              >
+                <Text style={styles.closeButtonText}>Đóng</Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
-      ) : null}
 
-      <ScrollView
-        style={styles.bodyScroll}
-        contentContainerStyle={styles.bodyContent}
-        keyboardShouldPersistTaps="handled"
-      >
-        {!activeUi ? (
-          <View style={styles.emptyCard}>
-            <View style={styles.emptyBadge}>
-              <Text style={styles.emptyBadgeText}>A2UI</Text>
-            </View>
-            <Text style={styles.emptyTitle}>Chưa có giao diện động</Text>
-            <Text style={styles.emptyDescription}>
-              Trò chuyện tự nhiên (ví dụ &ldquo;Tạo form đặt vé&rdquo;) hoặc dùng /edit-ui để AI dựng
-              giao diện tại đây. Khi có bản mới, giao diện cũ sẽ tự động được thay thế.
-            </Text>
-          </View>
-        ) : activeUi.loading && !activeUi.reactTree ? (
-          <View style={styles.loadingCard}>
-            <ActivityIndicator size="small" color="#4f46e5" />
-            <Text style={styles.loadingText}>Đang tải giao diện...</Text>
-          </View>
-        ) : activeUi.reactTree ? (
-          <View style={styles.canvasWrapper}>
-            <DynamicUiRenderer
-              key={activeUi.messageId}
-              node={activeUi.reactTree.root}
-              state={activeUi.state}
-              disabled={busy}
-              onChangeState={onChangeState}
-              onFlushState={onFlushState}
-              onAction={onAction}
-            />
-            <Text style={styles.footerHint}>
-              Giao diện mới từ backend sẽ tự thay thế tại đây
-            </Text>
+        {visibleUi?.error ? (
+          <View style={styles.errorRow}>
+            <Text style={styles.errorText}>{visibleUi.error}</Text>
+            <Pressable style={styles.retryButton} onPress={handleRetry}>
+              <Text style={styles.retryText}>Thử lại</Text>
+            </Pressable>
           </View>
         ) : null}
-      </ScrollView>
-    </View>
-  );
-}
+
+        <ScrollView
+          style={styles.bodyScroll}
+          contentContainerStyle={styles.bodyContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          {!visibleUi ? (
+            <View style={styles.emptyCard}>
+              <View style={styles.emptyBadge}>
+                <Text style={styles.emptyBadgeText}>Giao diện thông minh</Text>
+              </View>
+              <Text style={styles.emptyTitle}>Chưa có giao diện tương tác</Text>
+              <Text style={styles.emptyDescription}>
+                Hãy nhắn tin tự nhiên (ví dụ: &ldquo;Tạo biểu mẫu đặt vé&rdquo;) để trợ lý dựng giao
+                diện tại đây. Khi có bản mới, giao diện cũ sẽ tự động được thay thế.
+              </Text>
+            </View>
+          ) : visibleUi.loading && !visibleUi.reactTree ? (
+            <View style={styles.loadingCard}>
+              <ActivityIndicator size="small" color="#4f46e5" />
+              <Text style={styles.loadingText}>Đang tải giao diện...</Text>
+            </View>
+          ) : visibleUi.reactTree ? (
+            <View style={styles.canvasWrapper}>
+              <DynamicUiRenderer
+                key={visibleUi.messageId}
+                node={visibleUi.reactTree.root}
+                state={visibleUi.state}
+                disabled={busy}
+                onChangeState={handleChangeState}
+                onFlushState={() => void flushState()}
+                onAction={onAction}
+              />
+              <Text style={styles.footerHint}>
+                Giao diện mới từ backend sẽ tự thay thế tại đây
+              </Text>
+            </View>
+          ) : null}
+        </ScrollView>
+      </View>
+    );
+  }
+);
 
 const styles = StyleSheet.create({
   container: {
@@ -135,12 +553,53 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingTop: 16,
     paddingBottom: 12,
+    gap: 10,
   },
   headerTitle: {
+    flex: 1,
     fontSize: 15,
     fontWeight: '700',
     color: '#0f172a',
     letterSpacing: -0.2,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  closeButton: {
+    backgroundColor: '#e2e8f0',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  closeButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  saveTemplateButton: {
+    backgroundColor: '#eef2ff',
+    borderWidth: 1,
+    borderColor: '#c7d2fe',
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  saveTemplateButtonSaved: {
+    backgroundColor: '#ecfdf5',
+    borderColor: '#a7f3d0',
+  },
+  saveTemplateButtonDisabled: {
+    opacity: 0.55,
+  },
+  saveTemplateButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#4338ca',
+  },
+  saveTemplateButtonTextSaved: {
+    color: '#059669',
   },
   statusPill: {
     flexDirection: 'row',

@@ -1,38 +1,139 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
-import { ChatSession } from '../services/chatApi';
+import {
+  ChatSession,
+  createSession as apiCreateSession,
+  deleteSession as apiDeleteSession,
+  listSessions as apiListSessions,
+} from '../services/chatApi';
 
 interface SessionListProps {
-  sessions: ChatSession[];
   selectedSessionId: string | null;
-  loading: boolean;
-  creating: boolean;
-  deletingId: string | null;
-  onCreate: () => void;
-  onSelect: (sessionId: string) => void;
-  onDelete: (sessionId: string) => void;
+  refreshSignal: number;
+  onSelectSession: (
+    session: ChatSession | null,
+    options?: { skipMessagesFetch?: boolean }
+  ) => void;
+  onAfterSelect?: () => void;
+  onAfterCreate?: () => void;
+}
+
+function toErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : 'Đã xảy ra lỗi không xác định.';
 }
 
 /**
- * Sidebar list displaying chat sessions with a create button and inline 2-step delete confirmation.
+ * Self-contained sidebar list owning chat session state (`sessions`, `loading`, `creating`,
+ * `deletingId`, `error`) and calling `chatApi` directly for list/create/delete operations.
  *
  * Uses sibling `Pressable` elements (instead of nested `Pressable`s) so clicking delete/confirm controls
  * on React Native Web never triggers session selection by accident.
  *
- * @param props - Session data, loading/action flags, and callbacks from `useChat`.
+ * @param props - Active session ID, external refresh signal, and selection callbacks.
  * @returns Rendered session list panel.
  */
 export function SessionList({
-  sessions,
   selectedSessionId,
-  loading,
-  creating,
-  deletingId,
-  onCreate,
-  onSelect,
-  onDelete,
+  refreshSignal,
+  onSelectSession,
+  onAfterSelect,
+  onAfterCreate,
 }: SessionListProps) {
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const sessionsRef = useRef<ChatSession[]>([]);
+  const selectedIdRef = useRef<string | null>(selectedSessionId);
+  const creatingRef = useRef(false);
+  const deletingIdRef = useRef<string | null>(null);
+  const onSelectRef = useRef(onSelectSession);
+
+  useEffect(() => {
+    sessionsRef.current = sessions;
+  }, [sessions]);
+
+  useEffect(() => {
+    selectedIdRef.current = selectedSessionId;
+  }, [selectedSessionId]);
+
+  useEffect(() => {
+    onSelectRef.current = onSelectSession;
+  }, [onSelectSession]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (sessionsRef.current.length === 0) {
+      setLoading(true);
+    }
+
+    apiListSessions()
+      .then((data) => {
+        if (cancelled) return;
+        setSessions(data);
+        const currentId = selectedIdRef.current;
+        const matched = currentId ? data.find((s) => s.id === currentId) : undefined;
+        const nextSession = matched ?? (data.length > 0 ? data[0] : null);
+        if ((nextSession?.id ?? null) !== currentId) {
+          onSelectRef.current(nextSession);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(toErrorMessage(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshSignal]);
+
+  const handleCreate = async () => {
+    if (creatingRef.current) return;
+    creatingRef.current = true;
+    setCreating(true);
+    setError(null);
+    try {
+      const created = await apiCreateSession();
+      setSessions((prev) => [created, ...prev]);
+      onSelectSession(created, { skipMessagesFetch: true });
+      onAfterCreate?.();
+    } catch (err) {
+      setError(toErrorMessage(err));
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
+    }
+  };
+
+  const handleDelete = async (sessionId: string) => {
+    if (deletingIdRef.current) return;
+    deletingIdRef.current = sessionId;
+    setDeletingId(sessionId);
+    setError(null);
+    try {
+      await apiDeleteSession(sessionId);
+      const nextSessions = sessionsRef.current.filter((s) => s.id !== sessionId);
+      setSessions(nextSessions);
+      if (selectedIdRef.current === sessionId) {
+        onSelectSession(nextSessions.length > 0 ? nextSessions[0] : null);
+      }
+    } catch (err) {
+      setError(toErrorMessage(err));
+    } finally {
+      deletingIdRef.current = null;
+      setDeletingId(null);
+    }
+  };
 
   return (
     <View style={styles.container}>
@@ -41,11 +142,20 @@ export function SessionList({
         <Pressable
           style={[styles.newButton, creating && styles.newButtonDisabled]}
           disabled={creating}
-          onPress={onCreate}
+          onPress={() => void handleCreate()}
         >
           <Text style={styles.newButtonText}>{creating ? 'Đang tạo...' : '+ Phiên mới'}</Text>
         </Pressable>
       </View>
+
+      {error ? (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>{error}</Text>
+          <Pressable style={styles.errorDismissBtn} onPress={() => setError(null)}>
+            <Text style={styles.errorDismissText}>Đóng</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {loading ? (
         <View style={styles.centered}>
@@ -69,7 +179,8 @@ export function SessionList({
                   style={styles.itemSelectArea}
                   onPress={() => {
                     setConfirmId(null);
-                    onSelect(item.id);
+                    onSelectSession(item);
+                    onAfterSelect?.();
                   }}
                 >
                   <Text style={[styles.itemTitle, active && styles.itemTitleActive]} numberOfLines={1}>
@@ -84,7 +195,7 @@ export function SessionList({
                       disabled={isDeleting}
                       onPress={() => {
                         setConfirmId(null);
-                        onDelete(item.id);
+                        void handleDelete(item.id);
                       }}
                     >
                       <Text style={styles.confirmButtonText}>Xác nhận</Text>
@@ -226,5 +337,32 @@ const styles = StyleSheet.create({
   },
   actionDisabled: {
     opacity: 0.5,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#fef2f2',
+    borderBottomWidth: 1,
+    borderBottomColor: '#fecaca',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#b91c1c',
+  },
+  errorDismissBtn: {
+    backgroundColor: '#fee2e2',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  errorDismissText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#991b1b',
   },
 });

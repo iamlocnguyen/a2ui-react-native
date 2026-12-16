@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   SafeAreaView,
   StyleSheet,
@@ -8,23 +9,33 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { ActiveUiPanel } from './src/components/ActiveUiPanel';
-import { ChatPanel } from './src/components/ChatPanel';
+import {
+  ActiveUiPanel,
+  ActiveUiPanelHandle,
+  ActiveUiStatus,
+} from './src/components/ActiveUiPanel';
+import { ChatPanel, ChatPanelHandle, ChatUiBridge } from './src/components/ChatPanel';
 import { SessionList } from './src/components/SessionList';
-import { useChat } from './src/hooks/useChat';
+import { ChatSession } from './src/services/chatApi';
 
 const WIDE_BREAKPOINT = 720;
 const DESKTOP_BREAKPOINT = 1040;
 
-type MobileTab = 'chat' | 'ui';
+const INITIAL_UI_STATUS: ActiveUiStatus = {
+  hasUi: false,
+  loading: false,
+  saving: false,
+  error: null,
+};
 
 /**
- * Root application component composing the responsive chat + dedicated dynamic UI slot layout.
+ * Root layout shell coordinating responsive slots for three self-contained panels:
+ * - {@link SessionList}: owns chat sessions and session CRUD API calls.
+ * - {@link ChatPanel}: owns messages, SSE streaming, and action dispatch.
+ * - {@link ActiveUiPanel}: owns active `reactTree`/`chat_state` and debounced `PUT /state` syncing.
  *
- * - Wide screens (`>= 720px`): persistent 3-column layout (session sidebar, chat thread, and
- *   dedicated right-hand interactive UI region where new backend UIs replace old ones cleanly).
- * - Narrow/phone screens (`< 720px`): unified mobile top bar with a left session drawer (`☰`) and
- *   a pill segmented control switching between `Chat` and the full-height `Giao diện` region.
+ * Keeps all three panels in stable tree slots across viewport resizing and mobile sheet toggles
+ * so child component state never resets unexpectedly when crossing breakpoints.
  *
  * @returns Root React Native element.
  */
@@ -32,84 +43,131 @@ export default function App() {
   const { width } = useWindowDimensions();
   const isWide = width >= WIDE_BREAKPOINT;
   const isDesktop = width >= DESKTOP_BREAKPOINT;
+
+  const [selectedSession, setSelectedSession] = useState<ChatSession | null>(null);
+  const [skipFetchSessionId, setSkipFetchSessionId] = useState<string | null>(null);
+  const [sessionRefreshSignal, setSessionRefreshSignal] = useState(0);
+  const [sending, setSending] = useState(false);
+  const [uiStatus, setUiStatus] = useState<ActiveUiStatus>(INITIAL_UI_STATUS);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [mobileTab, setMobileTab] = useState<MobileTab>('chat');
-  const chat = useChat();
+  const [uiSheetSessionId, setUiSheetSessionId] = useState<string | null>(null);
 
-  const handleCreate = async () => {
-    const created = await chat.createSession();
-    if (created && !isWide) {
-      setDrawerOpen(false);
-      setMobileTab('chat');
-    }
-  };
+  const chatPanelRef = useRef<ChatPanelHandle>(null);
+  const activeUiRef = useRef<ActiveUiPanelHandle>(null);
 
-  const handleSelect = (sessionId: string) => {
-    chat.selectSession(sessionId);
-    if (!isWide) {
-      setDrawerOpen(false);
-    }
-  };
+  const selectedSessionId = selectedSession?.id ?? null;
+  const uiSheetOpen =
+    !isWide &&
+    uiStatus.hasUi &&
+    selectedSessionId !== null &&
+    uiSheetSessionId === selectedSessionId;
 
-  const sessionListNode = (
-    <SessionList
-      sessions={chat.sessions}
-      selectedSessionId={chat.selectedSessionId}
-      loading={chat.loadingSessions}
-      creating={chat.creating}
-      deletingId={chat.deletingId}
-      onCreate={() => void handleCreate()}
-      onSelect={handleSelect}
-      onDelete={(id) => void chat.deleteSession(id)}
-    />
-  );
-
-  const uiSlotNode = (
-    <ActiveUiPanel
-      activeUi={chat.activeUi}
-      busy={chat.sending}
-      onChangeState={chat.updateActiveState}
-      onFlushState={() => void chat.flushActiveState()}
-      onReload={() => void chat.reloadActiveUi()}
-      onAction={(componentId, action, label) =>
-        void chat.triggerUiAction(componentId, action, label)
+  const handleSelectSession = useCallback(
+    (session: ChatSession | null, options?: { skipMessagesFetch?: boolean }) => {
+      setSelectedSession(session);
+      setSkipFetchSessionId(options?.skipMessagesFetch && session ? session.id : null);
+      setUiSheetSessionId(null);
+      if (!session) {
+        setUiStatus(INITIAL_UI_STATUS);
       }
-    />
+    },
+    []
   );
 
-  const chatPanelNode = (
-    <ChatPanel
-      key={chat.selectedSessionId ?? 'none'}
-      session={chat.selectedSession}
-      messages={chat.messages}
-      loading={chat.loadingMessages}
-      sending={chat.sending}
-      streamingText={chat.streamingText}
-      streamStatus={chat.streamStatus}
-      error={chat.error}
-      hideHeader={!isWide}
-      onDismissError={chat.clearError}
-      onSend={chat.sendMessage}
-    />
+  const uiBridge = useMemo<ChatUiBridge>(
+    () => ({
+      hydrateMessage: (sessionId, messageId) =>
+        activeUiRef.current?.hydrateMessage(sessionId, messageId) ?? Promise.resolve(),
+      applyStreamSurface: (surfaceId) => {
+        activeUiRef.current?.applyStreamSurface(surfaceId);
+      },
+      applyStreamComponents: (ui) => {
+        activeUiRef.current?.applyStreamComponents(ui);
+      },
+      applyStreamDataModel: (state) => {
+        activeUiRef.current?.applyStreamDataModel(state);
+      },
+      applyPersisted: (uiPayload, statePayload) => {
+        activeUiRef.current?.applyPersisted(uiPayload, statePayload);
+      },
+      reset: () => {
+        activeUiRef.current?.reset();
+      },
+      flushBeforeMessage: () =>
+        activeUiRef.current?.flushBeforeMessage() ?? Promise.resolve(),
+      prepareActionPayload: () =>
+        activeUiRef.current?.prepareActionPayload() ?? Promise.resolve(null),
+    }),
+    []
   );
+
+  const mobileUiBubble =
+    !isWide && uiStatus.hasUi ? (
+      <Pressable
+        style={[styles.uiBubbleButton, sending && styles.uiBubbleButtonBusy]}
+        onPress={() => setUiSheetSessionId(selectedSessionId)}
+        accessibilityRole="button"
+        accessibilityLabel="Mở giao diện tương tác"
+      >
+        {sending || uiStatus.loading ? (
+          <ActivityIndicator size="small" color="#ffffff" />
+        ) : (
+          <View
+            style={[
+              styles.uiBubbleDot,
+              uiStatus.error
+                ? styles.uiBubbleDotError
+                : uiStatus.saving
+                  ? styles.uiBubbleDotSaving
+                  : styles.uiBubbleDotReady,
+            ]}
+          />
+        )}
+        <Text style={styles.uiBubbleText}>
+          {sending ? 'Đang cập nhật...' : 'Mở giao diện'}
+        </Text>
+      </Pressable>
+    ) : null;
 
   return (
     <SafeAreaView style={styles.root}>
       <StatusBar style="dark" />
       <View style={[styles.layout, isWide && styles.layoutRow]}>
-        {isWide ? (
-          <View style={isDesktop ? styles.sidebarDesktop : styles.sidebarTablet}>
-            {sessionListNode}
+        <View
+          style={
+            isWide
+              ? isDesktop
+                ? styles.sidebarDesktop
+                : styles.sidebarTablet
+              : drawerOpen
+                ? [StyleSheet.absoluteFill, styles.drawerOverlay]
+                : styles.hiddenSlot
+          }
+        >
+          <View style={isWide ? styles.fill : styles.drawerPanel}>
+            <SessionList
+              selectedSessionId={selectedSessionId}
+              refreshSignal={sessionRefreshSignal}
+              onSelectSession={handleSelectSession}
+              onAfterSelect={() => {
+                if (!isWide) setDrawerOpen(false);
+              }}
+              onAfterCreate={() => {
+                if (!isWide) setDrawerOpen(false);
+              }}
+            />
           </View>
-        ) : null}
+          {!isWide && drawerOpen ? (
+            <Pressable
+              style={styles.drawerBackdrop}
+              onPress={() => setDrawerOpen(false)}
+              accessibilityLabel="Đóng danh sách phiên chat"
+            />
+          ) : null}
+        </View>
 
-        {isWide ? (
-          <>
-            <View style={styles.chatArea}>{chatPanelNode}</View>
-            <View style={isDesktop ? styles.uiPaneDesktop : styles.uiPaneTablet}>{uiSlotNode}</View>
-          </>
-        ) : (
-          <View style={styles.mobileContainer}>
+        <View style={isWide ? styles.chatArea : styles.mobileContainer}>
+          {!isWide ? (
             <View style={styles.mobileHeader}>
               <Pressable
                 style={styles.mobileMenuBtn}
@@ -119,63 +177,63 @@ export default function App() {
                 <Text style={styles.mobileMenuText}>☰</Text>
               </Pressable>
               <Text style={styles.mobileTitle} numberOfLines={1}>
-                {chat.selectedSession ? chat.selectedSession.title : 'Chưa chọn phiên chat'}
+                {selectedSession ? selectedSession.title : 'Chưa chọn phiên chat'}
               </Text>
               <View style={styles.mobileHeaderSpacer} />
             </View>
+          ) : null}
 
-            <View style={styles.segmentedWrap}>
-              <View style={styles.segmentedTrack}>
-                <Pressable
-                  style={[styles.segmentedPill, mobileTab === 'chat' && styles.segmentedPillActive]}
-                  onPress={() => setMobileTab('chat')}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: mobileTab === 'chat' }}
-                >
-                  <Text
-                    style={[
-                      styles.segmentedText,
-                      mobileTab === 'chat' && styles.segmentedTextActive,
-                    ]}
-                  >
-                    Chat
-                  </Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.segmentedPill, mobileTab === 'ui' && styles.segmentedPillActive]}
-                  onPress={() => setMobileTab('ui')}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: mobileTab === 'ui' }}
-                >
-                  <Text
-                    style={[
-                      styles.segmentedText,
-                      mobileTab === 'ui' && styles.segmentedTextActive,
-                    ]}
-                  >
-                    Giao diện
-                  </Text>
-                  {chat.activeUi ? <View style={styles.tabBadgeDot} /> : null}
-                </Pressable>
-              </View>
-            </View>
-
-            <View style={styles.mobileBody}>
-              {mobileTab === 'chat' ? chatPanelNode : uiSlotNode}
-            </View>
-          </View>
-        )}
-
-        {!isWide && drawerOpen ? (
-          <View style={[StyleSheet.absoluteFill, styles.drawerOverlay]}>
-            <View style={styles.drawerPanel}>{sessionListNode}</View>
-            <Pressable
-              style={styles.drawerBackdrop}
-              onPress={() => setDrawerOpen(false)}
-              accessibilityLabel="Đóng danh sách phiên chat"
+          <View style={styles.mobileBody}>
+            <ChatPanel
+              key={selectedSessionId ?? 'none'}
+              ref={chatPanelRef}
+              sessionId={selectedSessionId}
+              sessionTitle={selectedSession?.title}
+              skipInitialFetch={Boolean(
+                selectedSessionId && skipFetchSessionId === selectedSessionId
+              )}
+              hideHeader={!isWide}
+              floatingAction={mobileUiBubble}
+              uiBridge={uiBridge}
+              onSendingChange={setSending}
+              onSessionMissing={() => setSessionRefreshSignal((n) => n + 1)}
             />
           </View>
-        ) : null}
+        </View>
+
+        <View
+          style={
+            isWide
+              ? isDesktop
+                ? styles.uiPaneDesktop
+                : styles.uiPaneTablet
+              : uiSheetOpen
+                ? [StyleSheet.absoluteFill, styles.sheetOverlay]
+                : styles.hiddenSlot
+          }
+        >
+          {!isWide && uiSheetOpen ? (
+            <Pressable
+              style={styles.sheetBackdropTap}
+              onPress={() => setUiSheetSessionId(null)}
+              accessibilityLabel="Đóng khung giao diện"
+            />
+          ) : null}
+          <View style={isWide ? styles.fill : styles.sheetCard}>
+            {!isWide && uiSheetOpen ? <View style={styles.sheetHandle} /> : null}
+            <ActiveUiPanel
+              key={selectedSessionId ?? 'none'}
+              ref={activeUiRef}
+              sessionId={selectedSessionId}
+              busy={sending}
+              onAction={(componentId, action, label) =>
+                void chatPanelRef.current?.sendActionMessage(componentId, action, label)
+              }
+              onClose={!isWide ? () => setUiSheetSessionId(null) : undefined}
+              onStatusChange={setUiStatus}
+            />
+          </View>
+        </View>
       </View>
     </SafeAreaView>
   );
@@ -192,6 +250,12 @@ const styles = StyleSheet.create({
   },
   layoutRow: {
     flexDirection: 'row',
+  },
+  fill: {
+    flex: 1,
+  },
+  hiddenSlot: {
+    display: 'none',
   },
   sidebarDesktop: {
     width: 260,
@@ -255,51 +319,73 @@ const styles = StyleSheet.create({
   mobileHeaderSpacer: {
     width: 38,
   },
-  segmentedWrap: {
-    paddingHorizontal: 16,
-    paddingBottom: 10,
-    backgroundColor: '#f6f7fb',
-  },
-  segmentedTrack: {
-    flexDirection: 'row',
-    backgroundColor: '#e8ecf4',
-    borderRadius: 999,
-    padding: 4,
-    gap: 4,
-  },
-  segmentedPill: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    borderRadius: 999,
-  },
-  segmentedPillActive: {
-    backgroundColor: '#ffffff',
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  segmentedText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#64748b',
-  },
-  segmentedTextActive: {
-    color: '#4f46e5',
-  },
-  tabBadgeDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: '#4f46e5',
-  },
   mobileBody: {
     flex: 1,
+  },
+  uiBubbleButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#4f46e5',
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: 999,
+    shadowColor: '#4f46e5',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.28,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  uiBubbleButtonBusy: {
+    backgroundColor: '#6366f1',
+  },
+  uiBubbleDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  uiBubbleDotReady: {
+    backgroundColor: '#34d399',
+  },
+  uiBubbleDotSaving: {
+    backgroundColor: '#fbbf24',
+  },
+  uiBubbleDotError: {
+    backgroundColor: '#fca5a5',
+  },
+  uiBubbleText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
+  sheetOverlay: {
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(15, 23, 42, 0.42)',
+    zIndex: 30,
+  },
+  sheetBackdropTap: {
+    flex: 1,
+  },
+  sheetCard: {
+    height: '82%',
+    maxHeight: '88%',
+    backgroundColor: '#f6f7fb',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    overflow: 'hidden',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.16,
+    shadowRadius: 18,
+    elevation: 10,
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#cbd5e1',
+    alignSelf: 'center',
+    marginTop: 10,
   },
   drawerOverlay: {
     flexDirection: 'row',
