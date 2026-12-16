@@ -10,7 +10,9 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import {
   ReactTree,
   ReactUiAction,
+  StatePatchPayload,
   StateResponse,
+  UiPatchPayload,
   UiResponse,
   getState as apiGetState,
   getUi as apiGetUi,
@@ -18,6 +20,7 @@ import {
   saveUiTemplate as apiSaveUiTemplate,
 } from '../services/chatApi';
 import { getByPath, isStateValueEqual, setByPath } from '../utils/statePath';
+import { applyReactUiPatch, applyStateMergePatch } from '../utils/uiPatch';
 import { DynamicUiRenderer, StateChangeKind } from './DynamicUiRenderer';
 
 const TEXT_DEBOUNCE_MS = 400;
@@ -43,10 +46,14 @@ export interface ActiveUiPanelHandle {
   hydrateMessage: (sessionId: string, messageId: string) => Promise<void>;
   applyStreamSurface: (surfaceId: string) => void;
   applyStreamComponents: (ui: UiResponse) => void;
+  applyStreamUiPatch: (uiPatch: UiPatchPayload) => void;
   applyStreamDataModel: (state: StateResponse) => void;
+  applyStreamStatePatch: (statePatch: StatePatchPayload) => void;
   applyPersisted: (
     uiPayload?: { messageId: string; reactTree: ReactTree } | null,
-    statePayload?: { messageId: string; state: Record<string, unknown> } | null
+    statePayload?: { messageId: string; state: Record<string, unknown> } | null,
+    uiPatchPayload?: UiPatchPayload | null,
+    statePatchPayload?: StatePatchPayload | null
   ) => void;
   reset: () => void;
   flushBeforeMessage: () => Promise<void>;
@@ -95,6 +102,7 @@ export const ActiveUiPanel = forwardRef<ActiveUiPanelHandle, ActiveUiPanelProps>
     const sessionIdRef = useRef<string | null>(sessionId);
     const busyRef = useRef(busy);
     const activeUiMsgIdRef = useRef<string | null>(null);
+    const localReactTreeRef = useRef<ReactTree | null>(null);
     const localUiStateRef = useRef<Record<string, unknown>>({});
     const dirtyPathsRef = useRef<Set<string>>(new Set());
     const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -126,6 +134,7 @@ export const ActiveUiPanel = forwardRef<ActiveUiPanelHandle, ActiveUiPanelProps>
       cancelDebounceTimer();
       hydrateEpochRef.current += 1;
       activeUiMsgIdRef.current = null;
+      localReactTreeRef.current = null;
       localUiStateRef.current = {};
       dirtyPathsRef.current.clear();
       activeUiErrorRef.current = null;
@@ -153,6 +162,7 @@ export const ActiveUiPanel = forwardRef<ActiveUiPanelHandle, ActiveUiPanelProps>
         cancelDebounceTimer();
         dirtyPathsRef.current.clear();
         activeUiMsgIdRef.current = messageId;
+        localReactTreeRef.current = null;
         localUiStateRef.current = {};
         activeUiErrorRef.current = null;
         setActiveUi({
@@ -173,6 +183,7 @@ export const ActiveUiPanel = forwardRef<ActiveUiPanelHandle, ActiveUiPanelProps>
             return;
           }
           activeUiMsgIdRef.current = uiRes.messageId;
+          localReactTreeRef.current = uiRes.reactTree;
           localUiStateRef.current = stateRes.state;
           dirtyPathsRef.current.clear();
           activeUiErrorRef.current = null;
@@ -325,6 +336,61 @@ export const ActiveUiPanel = forwardRef<ActiveUiPanelHandle, ActiveUiPanelProps>
       }
     };
 
+    const applyUiPatchLocal = useCallback(
+      (uiPatch: UiPatchPayload) => {
+        const targetSessionId = sessionIdRef.current;
+        const currentTree = localReactTreeRef.current;
+        const currentMsgId = activeUiMsgIdRef.current;
+        if (!currentTree || currentMsgId !== uiPatch.baseMessageId) {
+          if (targetSessionId) {
+            void hydrateMessage(targetSessionId, uiPatch.messageId);
+          }
+          return;
+        }
+        const nextTree = applyReactUiPatch(currentTree, uiPatch.ops);
+        if (!nextTree) {
+          if (targetSessionId) {
+            void hydrateMessage(targetSessionId, uiPatch.messageId);
+          }
+          return;
+        }
+        cancelDebounceTimer();
+        dirtyPathsRef.current.clear();
+        activeUiMsgIdRef.current = uiPatch.messageId;
+        localReactTreeRef.current = nextTree;
+        activeUiErrorRef.current = null;
+        setActiveUi({
+          messageId: uiPatch.messageId,
+          reactTree: nextTree,
+          state: localUiStateRef.current,
+          loading: false,
+          saving: false,
+          error: null,
+        });
+      },
+      [cancelDebounceTimer, hydrateMessage]
+    );
+
+    const applyStatePatchLocal = useCallback(
+      (statePatch: StatePatchPayload) => {
+        const targetSessionId = sessionIdRef.current;
+        const currentMsgId = activeUiMsgIdRef.current;
+        if (!localReactTreeRef.current || currentMsgId !== statePatch.messageId) {
+          if (targetSessionId) {
+            void hydrateMessage(targetSessionId, statePatch.messageId);
+          }
+          return;
+        }
+        cancelDebounceTimer();
+        dirtyPathsRef.current.clear();
+        const nextState = applyStateMergePatch(localUiStateRef.current, statePatch.patch);
+        localUiStateRef.current = nextState;
+        activeUiErrorRef.current = null;
+        setActiveUi((prev) => (prev ? { ...prev, state: nextState, error: null } : prev));
+      },
+      [cancelDebounceTimer, hydrateMessage]
+    );
+
     useImperativeHandle(
       ref,
       () => ({
@@ -333,6 +399,7 @@ export const ActiveUiPanel = forwardRef<ActiveUiPanelHandle, ActiveUiPanelProps>
           cancelDebounceTimer();
           dirtyPathsRef.current.clear();
           activeUiMsgIdRef.current = surfaceId;
+          localReactTreeRef.current = null;
           activeUiErrorRef.current = null;
           setActiveUi((prev) =>
             prev
@@ -351,6 +418,7 @@ export const ActiveUiPanel = forwardRef<ActiveUiPanelHandle, ActiveUiPanelProps>
           cancelDebounceTimer();
           dirtyPathsRef.current.clear();
           activeUiMsgIdRef.current = ui.messageId;
+          localReactTreeRef.current = ui.reactTree;
           activeUiErrorRef.current = null;
           setActiveUi({
             messageId: ui.messageId,
@@ -361,6 +429,7 @@ export const ActiveUiPanel = forwardRef<ActiveUiPanelHandle, ActiveUiPanelProps>
             error: null,
           });
         },
+        applyStreamUiPatch: applyUiPatchLocal,
         applyStreamDataModel: (stateRes: StateResponse) => {
           cancelDebounceTimer();
           dirtyPathsRef.current.clear();
@@ -370,11 +439,13 @@ export const ActiveUiPanel = forwardRef<ActiveUiPanelHandle, ActiveUiPanelProps>
             prev ? { ...prev, state: stateRes.state, error: null } : prev
           );
         },
-        applyPersisted: (uiPayload, statePayload) => {
+        applyStreamStatePatch: applyStatePatchLocal,
+        applyPersisted: (uiPayload, statePayload, uiPatchPayload, statePatchPayload) => {
           if (uiPayload) {
             cancelDebounceTimer();
             dirtyPathsRef.current.clear();
             activeUiMsgIdRef.current = uiPayload.messageId;
+            localReactTreeRef.current = uiPayload.reactTree;
             const nextState = statePayload?.state ?? {};
             localUiStateRef.current = nextState;
             activeUiErrorRef.current = null;
@@ -386,7 +457,12 @@ export const ActiveUiPanel = forwardRef<ActiveUiPanelHandle, ActiveUiPanelProps>
               saving: false,
               error: null,
             });
-          } else if (statePayload) {
+            return;
+          }
+          if (uiPatchPayload) {
+            applyUiPatchLocal(uiPatchPayload);
+          }
+          if (statePayload) {
             cancelDebounceTimer();
             dirtyPathsRef.current.clear();
             localUiStateRef.current = statePayload.state;
@@ -394,6 +470,8 @@ export const ActiveUiPanel = forwardRef<ActiveUiPanelHandle, ActiveUiPanelProps>
             setActiveUi((prev) =>
               prev ? { ...prev, state: statePayload.state, error: null } : prev
             );
+          } else if (statePatchPayload) {
+            applyStatePatchLocal(statePatchPayload);
           }
         },
         reset,
@@ -414,7 +492,14 @@ export const ActiveUiPanel = forwardRef<ActiveUiPanelHandle, ActiveUiPanelProps>
           };
         },
       }),
-      [cancelDebounceTimer, flushState, hydrateMessage, reset]
+      [
+        applyStatePatchLocal,
+        applyUiPatchLocal,
+        cancelDebounceTimer,
+        flushState,
+        hydrateMessage,
+        reset,
+      ]
     );
 
     const visibleUi = sessionId ? activeUi : null;

@@ -68,6 +68,32 @@ export interface StateResponse {
   updatedAt: string;
 }
 
+export type ReactUiPatchOpKind = 'add' | 'upd' | 'del' | 'mov';
+
+export interface ReactUiPatchOp {
+  op: ReactUiPatchOpKind;
+  parentId?: string | null;
+  index?: number | null;
+  targetId?: string | null;
+  node?: ReactUiNode | null;
+  props?: Record<string, unknown> | null;
+  bind?: string | null;
+  clearBind?: boolean;
+  action?: ReactUiAction | null;
+  clearAction?: boolean;
+}
+
+export interface UiPatchPayload {
+  baseMessageId: string;
+  messageId: string;
+  ops: ReactUiPatchOp[];
+}
+
+export interface StatePatchPayload {
+  messageId: string;
+  patch: Record<string, unknown>;
+}
+
 export interface SavedUiResponse {
   id: string;
   sourceMessageId: string;
@@ -94,7 +120,9 @@ export type ChatStreamEvent =
   | { event: 'status'; data: { phase: StreamStatusPhase; message?: string } }
   | { event: 'createSurface'; data: { surfaceId: string; catalogId: string } }
   | { event: 'updateComponents'; data: { surfaceId: string; ui: UiResponse } }
+  | { event: 'patchComponents'; data: { surfaceId: string; patch: UiPatchPayload } }
   | { event: 'updateDataModel'; data: { surfaceId: string; state: StateResponse } }
+  | { event: 'patchDataModel'; data: { surfaceId: string; patch: StatePatchPayload } }
   | { event: 'done'; data: SendMessageResponse }
   | {
       event: 'error';
@@ -133,6 +161,8 @@ export interface SendMessageResponse {
   aiMessage: ChatMessage;
   ui?: UiResponse | null;
   state?: StateResponse | null;
+  uiPatch?: UiPatchPayload | null;
+  statePatch?: StatePatchPayload | null;
 }
 
 export interface ApiFieldError {

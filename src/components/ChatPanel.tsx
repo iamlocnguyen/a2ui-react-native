@@ -23,9 +23,11 @@ import {
   ChatMessage,
   ReactTree,
   ReactUiAction,
+  StatePatchPayload,
   StateResponse,
   StreamStatusPhase,
   UiActionPayload,
+  UiPatchPayload,
   UiResponse,
   isLlmPostSaveError,
   isSessionNotFoundError,
@@ -39,10 +41,14 @@ export interface ChatUiBridge {
   hydrateMessage: (sessionId: string, messageId: string) => Promise<void>;
   applyStreamSurface: (surfaceId: string) => void;
   applyStreamComponents: (ui: UiResponse) => void;
+  applyStreamUiPatch: (uiPatch: UiPatchPayload) => void;
   applyStreamDataModel: (state: StateResponse) => void;
+  applyStreamStatePatch: (statePatch: StatePatchPayload) => void;
   applyPersisted: (
     uiPayload?: { messageId: string; reactTree: ReactTree } | null,
-    statePayload?: { messageId: string; state: Record<string, unknown> } | null
+    statePayload?: { messageId: string; state: Record<string, unknown> } | null,
+    uiPatchPayload?: UiPatchPayload | null,
+    statePatchPayload?: StatePatchPayload | null
   ) => void;
   reset: () => void;
   flushBeforeMessage: () => Promise<void>;
@@ -258,6 +264,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       streamAbortRef.current = abortController;
       let userPersisted = false;
       let streamErrorReceived = false;
+      let streamUiApplied = false;
+      let streamStateApplied = false;
 
       try {
         await apiStreamMessage(
@@ -289,11 +297,23 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
                 break;
               }
               case 'updateComponents': {
+                streamUiApplied = true;
                 uiBridgeRef.current.applyStreamComponents(evt.data.ui);
                 break;
               }
+              case 'patchComponents': {
+                streamUiApplied = true;
+                uiBridgeRef.current.applyStreamUiPatch(evt.data.patch);
+                break;
+              }
               case 'updateDataModel': {
+                streamStateApplied = true;
                 uiBridgeRef.current.applyStreamDataModel(evt.data.state);
+                break;
+              }
+              case 'patchDataModel': {
+                streamStateApplied = true;
+                uiBridgeRef.current.applyStreamStatePatch(evt.data.patch);
                 break;
               }
               case 'done': {
@@ -305,7 +325,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
                   evt.data.userMessage,
                   evt.data.aiMessage,
                 ]);
-                uiBridgeRef.current.applyPersisted(evt.data.ui, evt.data.state);
+                uiBridgeRef.current.applyPersisted(
+                  streamUiApplied ? null : evt.data.ui,
+                  streamStateApplied ? null : evt.data.state,
+                  streamUiApplied ? null : evt.data.uiPatch,
+                  streamStateApplied ? null : evt.data.statePatch
+                );
                 break;
               }
               case 'error': {
@@ -334,7 +359,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
                 result.userMessage,
                 result.aiMessage,
               ]);
-              uiBridgeRef.current.applyPersisted(result.ui, result.state);
+              uiBridgeRef.current.applyPersisted(
+                result.ui,
+                result.state,
+                result.uiPatch,
+                result.statePatch
+              );
             }
             return true;
           } catch (fallbackErr) {

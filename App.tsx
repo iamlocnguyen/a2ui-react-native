@@ -84,11 +84,22 @@ export default function App() {
       applyStreamComponents: (ui) => {
         activeUiRef.current?.applyStreamComponents(ui);
       },
+      applyStreamUiPatch: (uiPatch) => {
+        activeUiRef.current?.applyStreamUiPatch(uiPatch);
+      },
       applyStreamDataModel: (state) => {
         activeUiRef.current?.applyStreamDataModel(state);
       },
-      applyPersisted: (uiPayload, statePayload) => {
-        activeUiRef.current?.applyPersisted(uiPayload, statePayload);
+      applyStreamStatePatch: (statePatch) => {
+        activeUiRef.current?.applyStreamStatePatch(statePatch);
+      },
+      applyPersisted: (uiPayload, statePayload, uiPatchPayload, statePatchPayload) => {
+        activeUiRef.current?.applyPersisted(
+          uiPayload,
+          statePayload,
+          uiPatchPayload,
+          statePatchPayload
+        );
       },
       reset: () => {
         activeUiRef.current?.reset();
