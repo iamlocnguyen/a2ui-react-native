@@ -118,7 +118,7 @@ export type ChatStreamEvent =
   | { event: 'userMessage'; data: ChatMessage }
   | { event: 'delta'; data: { text: string } }
   | { event: 'status'; data: { phase: StreamStatusPhase; message?: string } }
-  | { event: 'createSurface'; data: { surfaceId: string; catalogId: string } }
+  | { event: 'createSurface'; data: { surfaceId: string } }
   | { event: 'updateComponents'; data: { surfaceId: string; ui: UiResponse } }
   | { event: 'patchComponents'; data: { surfaceId: string; patch: UiPatchPayload } }
   | { event: 'updateDataModel'; data: { surfaceId: string; state: StateResponse } }
@@ -128,24 +128,6 @@ export type ChatStreamEvent =
       event: 'error';
       data: { code?: string; message?: string; status?: number; fieldErrors?: ApiFieldError[] };
     };
-
-export interface A2uiCatalogComponent {
-  type: ReactUiNodeType;
-  yamlTag: string;
-  reactNativeComponent: ReactUiComponentName;
-  container: boolean;
-  supportsBind: boolean;
-  supportsAction: boolean;
-  allowedProps: string[];
-}
-
-export interface A2uiCatalogResponse {
-  specVersion: string;
-  schemaVersion: number;
-  yamlAbbreviations: Record<string, string>;
-  sseEvents: { event: string; phase: string; description: string }[];
-  components: A2uiCatalogComponent[];
-}
 
 export interface ChatMessage {
   id: string;
@@ -468,15 +450,6 @@ export async function streamMessage(
       externalSignal.removeEventListener('abort', onExternalAbort);
     }
   }
-}
-
-/**
- * Fetches the public A2UI component catalog and SSE event schema from `GET /api/a2ui/catalog`.
- *
- * @returns Supported component specifications and YAML abbreviations.
- */
-export function getCatalog(): Promise<A2uiCatalogResponse> {
-  return requestJson<A2uiCatalogResponse>('/api/a2ui/catalog');
 }
 
 /**
